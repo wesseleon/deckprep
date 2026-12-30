@@ -5,9 +5,9 @@
 <h1 align="center">Deckprep</h1>
 
 <p align="center">
-  <a href="https://github.com/wesseleon/deckprep/releases/latest/download/Deckprep_macOS.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
-  <a href="https://github.com/wesseleon/deckprep/releases/latest/download/Deckprep_Windows-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8%2BPC9zdmc%2B" alt="Download for Windows"></a>
-  <a href="https://github.com/wesseleon/deckprep/releases/latest/download/Deckprep_Linux.AppImage"><img src="https://img.shields.io/badge/Download_for_Linux-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
+  <a href="https://github.com/wesseleon/deckprep/releases/latest"><img src="https://img.shields.io/badge/Download_for_macOS-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
+  <a href="https://github.com/wesseleon/deckprep/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNlpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8%2BPC9zdmc%2B" alt="Download for Windows"></a>
+  <a href="https://github.com/wesseleon/deckprep/releases/latest"><img src="https://img.shields.io/badge/Download_for_Linux-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
 </p>
 
 Get your music ready for Pioneer CDJs and XDJs without rekordbox. Open a USB stick or a music folder; Deckprep shows which tracks are ready for the players and which still need work, fills in BPM, key (Camelot), covers and details, lets you check and change everything, and then writes a stick the players read: waveforms, beat grids, BPM and key included.
