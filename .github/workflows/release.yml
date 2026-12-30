@@ -20,12 +20,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # File names without the version, so the README's download buttons can point at
+          # releases/latest/download/<name> and always get the newest build.
           - platform: macos-latest
             args: --target universal-apple-darwin
+            assets: Deckprep_macOS[ext]
           - platform: windows-latest
             args: ""
+            assets: Deckprep_Windows[setup][ext]
           - platform: ubuntu-22.04
             args: ""
+            assets: Deckprep_Linux[ext]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +65,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: Deckprep ${{ github.ref_name }}
           releaseBody: See the changes below. On macOS, open the app the first time with right-click → Open (it isn't notarised).
-          releaseDraft: true
+          releaseAssetNamePattern: ${{ matrix.assets }}
+          # Published straight away, so the newest tag is "latest" for the download buttons.
+          releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}

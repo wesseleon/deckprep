@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode, type CSSProperties } from "react";
 import type { LibraryView, Volume } from "../../api";
 import { folderTree, type Filter, type FolderNode } from "../../filters";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -12,12 +12,13 @@ interface Props {
   volumes: Volume[];
   library: LibraryView | null;
   filter: Filter;
-  counts: Record<"all" | "process" | "pending" | "ready" | "problems" | "duplicates", number>;
+  counts: Record<"all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "quality", number>;
   onFilter: (f: Filter) => void;
   onOpen: (path: string) => void;
   onOpenFolder: () => void;
   onImport: () => void;
   onRemovePlaylist: (id: string) => void;
+  onPlaySet: (id: string) => void;
 }
 
 function Item({ icon, label, count, active, onClick, tone, trailing, depth = 0, leading, menu }: { icon: IconName; label: string; count?: number; active?: boolean; onClick: () => void; tone?: string; trailing?: ReactNode; depth?: number; leading?: ReactNode; menu?: MenuEntry[] }) {
@@ -31,7 +32,7 @@ function Item({ icon, label, count, active, onClick, tone, trailing, depth = 0, 
           e.preventDefault();
           if (menu) popupMenu(menu).catch(() => {});
         }}
-        style={depth ? { paddingInlineStart: `calc(var(--sidebar-indent) * ${depth} + var(--space-4))` } : undefined}>
+        style={depth ? ({ "--sidebar-row-start": `calc(var(--sidebar-indent) * ${depth} + var(--space-4))` } as CSSProperties) : undefined}>
         {leading}
         <span className={tone ? `sidebar__icon sidebar__icon--${tone}` : "sidebar__icon"}>
           <Icon name={icon} />
@@ -76,9 +77,7 @@ function FolderItem({ node, depth, filter, onFilter, open, toggle, root }: { nod
             >
               <Icon name="chevron" small />
             </span>
-          ) : (
-            <span className="sidebar__disclosure" aria-hidden />
-          )
+          ) : undefined
         }
       />
       {expanded && node.children.map((c) => <FolderItem key={c.path} node={c} depth={depth + 1} filter={filter} onFilter={onFilter} open={open} toggle={toggle} root={root} />)}
@@ -121,7 +120,7 @@ function Section({ title, collapsed, onToggle, action, children }: { title: stri
   );
 }
 
-export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, onOpenFolder, onImport, onRemovePlaylist }: Props) {
+export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, onOpenFolder, onImport, onRemovePlaylist, onPlaySet }: Props) {
   const folders = useMemo(() => (library ? folderTree(library.tracks) : []), [library]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (p: string) => setOpen((o) => {
@@ -150,11 +149,14 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
             <Section {...sec("Tracks")}>
             <ul className="sidebar__list">
               <Item icon="music" label="All Tracks" count={counts.all} active={is("all")} onClick={() => onFilter({ kind: "all" })} />
-              <Item icon="wave" label="Needs Processing" count={counts.process} active={is("process")} onClick={() => onFilter({ kind: "process" })} tone="blue" />
-              <Item icon="edit" label="Changes to Write" count={counts.pending} active={is("pending")} onClick={() => onFilter({ kind: "pending" })} tone="orange" />
-              <Item icon="check" label="Ready" count={counts.ready} active={is("ready")} onClick={() => onFilter({ kind: "ready" })} tone="green" />
-              <Item icon="alert" label="Needs a Look" count={counts.problems} active={is("problems")} onClick={() => onFilter({ kind: "problems" })} tone="red" />
+              <Item icon="wave" label="Needs Processing" count={counts.process} active={is("process")} onClick={() => onFilter({ kind: "process" })} />
+              <Item icon="edit" label="Changes to Write" count={counts.pending} active={is("pending")} onClick={() => onFilter({ kind: "pending" })} />
+              <Item icon="check" label="Ready" count={counts.ready} active={is("ready")} onClick={() => onFilter({ kind: "ready" })} />
+              <Item icon="alert" label="Needs a Look" count={counts.problems} active={is("problems")} onClick={() => onFilter({ kind: "problems" })} />
               <Item icon="duplicate" label="Duplicates" count={counts.duplicates} active={is("duplicates")} onClick={() => onFilter({ kind: "duplicates" })} />
+              <Item icon="seal" label="Quality Check" count={counts.quality} active={is("quality")} onClick={() => onFilter({ kind: "quality" })} />
+              <Item icon="heart" label="Favourites" count={counts.favorites} active={is("favorites")} onClick={() => onFilter({ kind: "favorites" })} />
+              <Item icon="chart" label="Stats" active={is("stats")} onClick={() => onFilter({ kind: "stats" })} />
             </ul>
             </Section>
 
@@ -170,7 +172,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
               </>
             )}
 
-            <Section {...sec("Playlists")} action={<Button variant="plain" icon="plus" onClick={onImport} title="Import a playlist from Spotify, Deezer or SoundCloud" aria-label="Import playlist" />}>
+            <Section {...sec("Playlists")} action={<Button variant="plain" icon="plus" onClick={onImport} title="Import a playlist, or a rekordbox, Traktor or Serato library" aria-label="Import" />}>
             <ul className="sidebar__list">
               {library.playlists.map((p) => (
                 <Item
@@ -182,6 +184,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
                   onClick={() => onFilter({ kind: "playlist", id: p.id })}
                   menu={[
                     { text: "Show Tracks", action: () => onFilter({ kind: "playlist", id: p.id }) },
+                    { text: "Play Set", action: () => onPlaySet(p.id) },
                     ...(p.url ? [{ text: "Open Original Playlist", action: () => void openUrl(p.url!).catch(() => {}) }] : []),
                     ...(p.source !== "stick" && p.source !== "folder" ? ["-" as const, { text: "Remove Playlist", action: () => onRemovePlaylist(p.id) }] : []),
                   ]}
@@ -203,7 +206,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
                   }
                 />
               ))}
-              {library.playlists.length === 0 && <li className="sidebar__empty">Import from Spotify, Deezer or SoundCloud to match covers and details.</li>}
+              {library.playlists.length === 0 && <li className="sidebar__empty">Import from Spotify, Deezer, SoundCloud, rekordbox, Traktor or Serato.</li>}
             </ul>
             </Section>
           </>

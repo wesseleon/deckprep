@@ -6,3 +6,5 @@ export * from "./Dialog";
 export * from "./Pref";
 export * from "./ToastView";
 export * from "./SourceRow";
+export * from "./LoudnessMeter";
+export * from "./Waveform";

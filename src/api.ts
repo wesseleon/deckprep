@@ -37,6 +37,16 @@ export interface Analysis {
   lufs: number | null;
   energy: number;
   duration: number;
+  /** Highest sample level, dBFS; null for analyses from before the quality checks. */
+  peakDb?: number | null;
+  /** Where the highs stop sharply, when they do. */
+  cutoffHz?: number | null;
+  issues?: QualityIssue[];
+}
+
+export interface QualityIssue {
+  kind: "fakeLossless" | "lowSource" | "clipping" | "mono" | "silentChannel" | "leadingSilence" | "trailingSilence" | "lowBitrate" | "highRate";
+  text: string;
 }
 
 export interface Candidate {
@@ -76,6 +86,8 @@ export interface TrackItem {
   analysis: Analysis | null;
   candidates: Candidate[];
   pdbId: number | null;
+  /** The stick's analysis file for this track, when it has one. */
+  analyzePath?: string;
   fixExtension: string | null;
   /** E.g. "FLAC 16-bit 44.1 kHz" when the output format will convert it. */
   convertTo: string | null;
@@ -84,6 +96,9 @@ export interface TrackItem {
   /** Cues as the stick has them now, and as they will be written. Slot 1–8 is hot cue A–H, 0 a memory cue. */
   currentCues: CuePoint[];
   cues: CuePoint[];
+  /** A favourite: written as five stars and a "Favourites" playlist. */
+  favorite: boolean;
+  currentFavorite: boolean;
 }
 
 export interface CuePoint {
@@ -107,6 +122,27 @@ export const formatCue = (ms: number) => {
   const s = ms / 1000;
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 };
+
+export type DjApp = "rekordbox" | "traktor" | "serato";
+
+export interface FoundLibrary {
+  app: DjApp;
+  path: string;
+}
+
+export interface ImportSummary {
+  app: DjApp;
+  /** Tracks in the other app's library, and how many of them are open here. */
+  found: number;
+  matched: number;
+  details: number;
+  cues: number;
+  favorites: number;
+  playlists: number;
+  ids: string[];
+}
+
+export const DJ_APP_NAME: Record<DjApp, string> = { rekordbox: "rekordbox", traktor: "Traktor", serato: "Serato DJ" };
 
 export interface RemoteTrack {
   source: string;
@@ -234,7 +270,7 @@ export const api = {
   updateTrack: (id: string, proposed: Tags, skip: boolean) => invoke<TrackItem>("update_track", { id, proposed, skip }),
   setCues: (id: string, cues: CuePoint[]) => invoke<TrackItem>("set_cues", { id, cues }),
   suggestCues: (id: string) => invoke<TrackItem>("suggest_cues", { id }),
-  updateTracks: (ids: string[], field: keyof Tags | "skip", value: unknown) => invoke<TrackItem[]>("update_tracks", { ids, field, value }),
+  updateTracks: (ids: string[], field: keyof Tags | "skip" | "favorite", value: unknown) => invoke<TrackItem[]>("update_tracks", { ids, field, value }),
   revertTrack: (id: string) => invoke<TrackItem>("revert_track", { id }),
   analyze: (ids: string[]) => invoke<void>("analyze_tracks", { ids }),
   lookup: (ids: string[]) => invoke<void>("lookup_tracks", { ids }),
@@ -249,8 +285,15 @@ export const api = {
   connectAi: (provider: "openrouter" | "local" | "chatgpt") => invoke<string>("connect_ai", { provider }),
   nativeToolbar: (state: unknown) => invoke<void>("native_toolbar", { state }),
   nativeInspector: (view: unknown) => invoke<void>("native_inspector", { view }),
+  nativeImport: (state: unknown) => invoke<void>("native_import", { state }),
   clearArtwork: (id: string) => invoke<TrackItem>("clear_artwork", { id }),
   importPlaylist: (url: string) => invoke<Playlist>("import_playlist", { url }),
+  /** 400 columns of low, mid, high as base64; "" when the track has no 3-band waveform yet. */
+  getWaveform: (id: string) => invoke<string>("get_waveform", { id }),
+  /** rekordbox, Traktor and Serato libraries in their usual places. */
+  findLibraries: () => invoke<FoundLibrary[]>("find_libraries"),
+  /** Brings a rekordbox XML, Traktor NML or _Serato_ folder into the open tracks, for review. */
+  importLibrary: (path: string) => invoke<ImportSummary>("import_library", { path }),
   removePlaylist: (id: string) => invoke<void>("remove_playlist", { id }),
   aiNames: (ids: string[]) => invoke<TrackItem[]>("ai_names", { ids }),
   applyChanges: () => invoke<Report>("apply_changes"),
@@ -281,7 +324,7 @@ export type Need = "ready" | "pending" | "process";
 export function needOf(t: TrackItem): Need {
   if (t.skip) return "ready";
   if (t.status !== "ready" || t.fixExtension || t.convertTo) return "process";
-  if (changedFields(t).length > 0 || t.proposedArt || cuesChanged(t)) return "pending";
+  if (changedFields(t).length > 0 || t.proposedArt || cuesChanged(t) || t.favorite !== t.currentFavorite) return "pending";
   return "ready";
 }
 

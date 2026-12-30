@@ -389,6 +389,11 @@ let musicServices: [MusicService] = [
     .init(id: "qobuz", name: "Qobuz", detail: "Not supported yet.", available: false),
 ]
 
+/// SoundCloud has two ways in (your own app, or signing in through the helper); show only the one in use.
+func shownServices(soundcloudSignIn: Bool) -> [MusicService] {
+    musicServices.filter { $0.id != "soundcloud" || ($0.signIn != nil) == soundcloudSignIn }
+}
+
 final class Connecting: ObservableObject { @Published var service: MusicService? }
 
 struct ServiceRow: View {
@@ -487,11 +492,11 @@ struct ServicesPane: View {
         pane {
             Section {
                 // SoundCloud: the sign-in when this build has Deckprep's helper, else your own app.
-                ForEach(musicServices.filter { $0.id != "soundcloud" || ($0.signIn != nil) == m.soundcloudSignIn }, id: \.name) {
+                ForEach(shownServices(soundcloudSignIn: m.soundcloudSignIn), id: \.name) {
                     ServiceRow(service: $0, m: m, connecting: connecting)
                 }
             } header: { Text("Music services") } footer: {
-                hint("Import a playlist with File → Import Playlist and a link from any connected service.")
+                hint("Import a playlist with File → Import and a link from any connected service.")
             }
             Section {
                 Picker(selection: Binding(get: { String(format: "%g", (m.s["autoApplyScore"] as? NSNumber)?.doubleValue ?? 0.95) },

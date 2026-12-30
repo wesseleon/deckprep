@@ -87,7 +87,7 @@ const TOPICS: Topic[] = [
             <tr><th>Sample rate</th><td>Up to 48 kHz</td><td>Up to 96 kHz</td></tr>
           </tbody>
         </table>
-        <p>Tracks get tempo, beat grid, key and the preview, detail and colour waveforms. The CDJ-3000’s 3-band waveform is kept for tracks rekordbox analysed, but not made for new ones yet.</p>
+        <p>Tracks get tempo, beat grid, key and the preview, detail and colour waveforms. New tracks also get the CDJ-3000’s 3-band waveform (bass, mids and highs), which the inspector shows with the hot cues.</p>
         <p>Format the stick as FAT32 or exFAT. HFS+ works on most players too.</p>
       </>
     ),
@@ -191,7 +191,7 @@ function About({ version }: { version: string }) {
       <h1>Deckprep</h1>
       <p className="help__muted">Version {version}</p>
       <Credit place />
-      <p className="help__muted">Open source under the MIT licence. Built on cdj-export and beatgrid (MIT), Symphonia, lofty, flacenc and LAME (LGPL). Pioneer, CDJ, XDJ and rekordbox are trademarks of AlphaTheta, which has nothing to do with this app.</p>
+      <p className="help__muted">Open source under the MIT licence. Built on cdj-export and beatgrid (MIT), Symphonia, lofty, flacenc and LAME (LGPL). Pioneer, CDJ, XDJ and rekordbox are trademarks of AlphaTheta, Traktor of Native Instruments and Serato of Serato Limited; none of them has anything to do with this app.</p>
       <div className="help__about-donate">
         <p>Deckprep is free and has no ads. If it saves you time before a gig, a donation helps keep it going.</p>
         <Button variant="primary" icon="heart" onClick={() => openUrl(DONATE_URL)}>

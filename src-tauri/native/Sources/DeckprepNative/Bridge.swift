@@ -6,7 +6,7 @@ public typealias DPCallback = @convention(c) (UnsafePointer<CChar>, UnsafePointe
 
 private var callback: DPCallback?
 
-/// Sends an event to Rust: a kind ("settings", "secret", "action", "toolbar") and a JSON payload.
+/// Sends an event to Rust: a kind ("settings", "secret", "action", "toolbar", "import") and a JSON payload.
 func send(_ kind: String, _ payload: Any) {
     guard let cb = callback,
           let data = try? JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed]),
@@ -74,6 +74,12 @@ public func dpTourShow(_ json: UnsafePointer<CChar>) {
 public func dpInspectorUpdate(_ json: UnsafePointer<CChar>) {
     let data = Data(String(cString: json).utf8)
     DispatchQueue.main.async { InspectorController.shared.update(data) }
+}
+
+@_cdecl("dp_import_update")
+public func dpImportUpdate(_ json: UnsafePointer<CChar>) {
+    let data = Data(String(cString: json).utf8)
+    DispatchQueue.main.async { ImportController.shared.update(data) }
 }
 
 @_cdecl("dp_about_show")

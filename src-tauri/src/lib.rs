@@ -415,6 +415,16 @@ fn show_about(app: AppHandle, view: serde_json::Value) {
     let _ = (app, view);
 }
 
+/// The Import sheet (macOS): a real AppKit sheet, so it has Liquid Glass. The web view keeps
+/// the state and sends it whole; the sheet answers with "import" events.
+#[tauri::command]
+fn native_import(app: AppHandle, state: serde_json::Value) {
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(move || native::import_update(&state));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, state);
+}
+
 /// The native track inspector (macOS): what it shows and where the web view's column for it is.
 #[tauri::command]
 fn native_inspector(app: AppHandle, view: serde_json::Value) {
@@ -438,7 +448,7 @@ fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
             let value = v["value"].as_str().unwrap_or_default().to_string();
             let _ = set_secret(app.clone(), name, value);
         }
-        "toolbar" | "chrome" | "inspector" => {
+        "toolbar" | "chrome" | "inspector" | "import" => {
             let _ = app.emit_to("main", kind, v);
         }
         "action" => match v["id"].as_str().unwrap_or_default() {
@@ -658,6 +668,8 @@ fn update_tracks(state: State<AppState>, ids: Vec<String>, field: String, value:
     for t in lib.tracks.iter_mut().filter(|t| ids.contains(&t.id)) {
         if field == "skip" {
             t.skip = value.as_bool().unwrap_or(false);
+        } else if field == "favorite" {
+            t.favorite = value.as_bool().unwrap_or(false);
         } else {
             let mut v = serde_json::to_value(&t.proposed).unwrap();
             v[field.as_str()] = value.clone();
@@ -710,6 +722,28 @@ fn suggest_cues(state: State<AppState>, id: String) -> Result<TrackItem, String>
     })
 }
 
+/// The 3-band waveform for drawing: 400 columns of low, mid, high (0–255), base64.
+/// From the stick's own analysis (the CDJ-3000's), else Deckprep's. Empty when neither has one.
+#[tauri::command]
+fn get_waveform(state: State<AppState>, id: String) -> String {
+    use base64::Engine;
+    let (t, root) = {
+        let lib = state.library.lock().unwrap();
+        match lib.tracks.iter().find(|t| t.id == id) {
+            Some(t) => (t.clone(), lib.root.clone()),
+            None => return String::new(),
+        }
+    };
+    let stick = root.filter(|_| !t.analyze_path.is_empty()).map(|r| r.join(t.analyze_path.trim_start_matches('/')).with_extension("2EX"));
+    let bands = stick
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| cdj_export::wave::bands_from_2ex(&b))
+        .filter(|b| !b.is_empty())
+        .or_else(|| analyze::load_waves(&analyze::waves_cache_path(&settings::cache_dir(), std::path::Path::new(&t.path))).map(|w| w.bands))
+        .unwrap_or_default();
+    base64::engine::general_purpose::STANDARD.encode(cdj_export::wave::overview(&bands, 400))
+}
+
 /// Replaces a track's cues (the inspector's hot cues, memory cues kept).
 #[tauri::command]
 fn set_cues(state: State<AppState>, id: String, cues: Vec<deckprep_core::model::CuePoint>) -> Result<TrackItem, String> {
@@ -726,6 +760,7 @@ fn revert_track(state: State<AppState>, id: String) -> Result<TrackItem, String>
         t.proposed = t.current.clone();
         t.proposed_art = None;
         t.cues = t.current_cues.clone();
+        t.favorite = t.current_favorite;
         t.clone()
     })
 }
@@ -956,6 +991,48 @@ async fn import_playlist(app: AppHandle, url: String) -> Result<Playlist, String
     Ok(playlist)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FoundLibrary {
+    app: String,
+    path: String,
+}
+
+/// DJ libraries in their usual places, and a Serato library on the open stick.
+#[tauri::command]
+fn find_libraries(state: State<AppState>) -> Vec<FoundLibrary> {
+    let mut found = deckprep_core::import::find();
+    if let Some(root) = state.library.lock().unwrap().root.clone() {
+        if root.join("_Serato_").join("database V2").is_file() {
+            found.insert(0, ("serato".into(), root.join("_Serato_")));
+        }
+    }
+    found.into_iter().map(|(app, p)| FoundLibrary { app, path: p.to_string_lossy().into_owned() }).collect()
+}
+
+/// Brings a rekordbox, Traktor or Serato library into the open tracks, for review.
+#[tauri::command]
+async fn import_library(app: AppHandle, path: String) -> Result<deckprep_core::import::Summary, String> {
+    use deckprep_core::import;
+    let path = PathBuf::from(path);
+    let collection = tauri::async_runtime::spawn_blocking(move || import::read(&path)).await.map_err(|e| e.to_string())??;
+    let state = app.state::<AppState>();
+    let (summary, changed) = {
+        let mut lib = state.library.lock().unwrap();
+        let serato = collection.app == "serato";
+        let cues = |p: &std::path::Path| import::serato::cues_in(p);
+        let (summary, playlists) = import::apply(&collection, &mut lib.tracks, if serato { Some(&cues) } else { None });
+        for pl in playlists {
+            lib.playlists.retain(|p| p.id != pl.id);
+            lib.playlists.push(pl);
+        }
+        let changed: Vec<TrackItem> = lib.tracks.iter().filter(|t| summary.ids.contains(&t.id)).cloned().collect();
+        (summary, changed)
+    };
+    emit_tracks(&app, changed);
+    Ok(summary)
+}
+
 #[tauri::command]
 fn remove_playlist(state: State<AppState>, id: String) {
     state.library.lock().unwrap().playlists.retain(|p| p.id != id);
@@ -1056,6 +1133,7 @@ pub fn run() {
             system_icons,
             native_toolbar,
             native_inspector,
+            native_import,
             test_ai,
             set_artwork_data,
             open_help,
@@ -1080,6 +1158,9 @@ pub fn run() {
             set_artwork,
             clear_artwork,
             import_playlist,
+            find_libraries,
+            get_waveform,
+            import_library,
             remove_playlist,
             ai_names,
             apply_changes,

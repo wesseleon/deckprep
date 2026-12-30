@@ -182,8 +182,57 @@
 .dialog--wide {
   width: var(--dialog-wide);
 }
+/* macOS 26/27: a sheet. Glass, large corners, hanging just below the toolbar; no rules
+   between title, content and buttons; the window behind dims only slightly. */
 [data-platform="macos"] .dialog {
   margin-top: var(--toolbar-height);
+  border-radius: var(--sheet-radius);
+  background: var(--sheet-bg);
+  -webkit-backdrop-filter: blur(var(--sheet-blur)) saturate(1.6);
+  backdrop-filter: blur(var(--sheet-blur)) saturate(1.6);
+  box-shadow: var(--sheet-shadow);
+  animation: sheet-in var(--duration) var(--ease-out);
+}
+[data-platform="macos"] .dialog::backdrop {
+  background: var(--sheet-dim);
+}
+[data-platform="macos"] .dialog:focus {
+  outline: none;
+}
+[data-platform="macos"] .dialog__header {
+  padding: var(--sheet-padding) var(--sheet-padding) 0;
+}
+.dialog__header--centered {
+  text-align: center;
+}
+[data-platform="macos"] .dialog__title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+}
+[data-platform="macos"] .dialog__body {
+  padding: var(--sheet-gap) var(--sheet-padding);
+}
+[data-platform="macos"] .dialog__footer {
+  padding: 0 var(--sheet-padding) var(--sheet-padding);
+  border-top: none;
+}
+[data-platform="macos"] .dialog__footer .button {
+  min-width: var(--sheet-button-min);
+  height: var(--control-height-lg);
+}
+[data-platform="macos"] .dialog .text-field--area {
+  resize: none;
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--sheet-drop));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-platform="macos"] .dialog {
+    animation: none;
+  }
 }
 .dialog::backdrop {
   background: var(--bg-overlay);
@@ -206,6 +255,12 @@
   gap: var(--space-4);
   padding: var(--space-5) var(--space-7);
   border-top: var(--border-width) solid var(--separator);
+}
+/* Buttons that start something else (Choose…) sit at the leading edge, apart from Cancel and OK. */
+.dialog__footer-lead {
+  display: flex;
+  gap: var(--space-4);
+  margin-inline-end: auto;
 }
 [data-platform="windows"] .dialog__footer {
   background: var(--bg-subtle);
@@ -536,4 +591,82 @@
 }
 .form-rows .candidate__art {
   border-radius: var(--radius-sm);
+}
+
+/* Loudness meter: quiet to loud, the stick's median as a tick. */
+.loudness {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+.loudness__values {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+.loudness__lufs {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+.loudness__lufs small,
+.loudness__peak {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+}
+.loudness__track {
+  position: relative;
+  height: var(--loudness-height);
+  border-radius: var(--radius-pill);
+  background: var(--bg-control-active);
+}
+.loudness__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--level);
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--green), var(--accent, var(--accent-fallback)) 70%, var(--orange));
+}
+.loudness__median {
+  position: absolute;
+  top: 50%;
+  left: var(--median);
+  width: var(--border-width-strong);
+  height: var(--loudness-tick);
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  transform: translate(-50%, -50%);
+}
+.loudness__advice {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* ---- 3-band waveform ---- */
+.waveform {
+  position: relative;
+  height: var(--wave-height);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--wave-bg);
+}
+.waveform--seek {
+  cursor: pointer;
+}
+.waveform__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.waveform__playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--wave-playhead-width);
+  margin-inline-start: calc(var(--wave-playhead-width) / -2);
+  background: var(--wave-playhead);
+  pointer-events: none;
 }

@@ -1,6 +1,7 @@
 import { needOf, type LibraryView, type TrackItem } from "./api";
+import { qualityIssues } from "./quality";
 
-export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" | "duplicates" } | { kind: "playlist"; id: string } | { kind: "folder"; path: string };
+export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "quality" | "stats" | "noGenre" | "noCover" } | { kind: "playlist"; id: string } | { kind: "folder"; path: string };
 
 /** A track's folder, as "A/B" with forward slashes and no leading slash. */
 export const folderOf = (t: TrackItem) => t.folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -75,6 +76,16 @@ export function matches(t: TrackItem, f: Filter, lib: LibraryView): boolean {
       return hasProblem(t);
     case "duplicates":
       return duplicates(lib.tracks).has(t.id);
+    case "noGenre":
+      return !t.proposed.genre.trim();
+    case "noCover":
+      return !t.proposedArt && !t.currentArt;
+    case "favorites":
+      return t.favorite;
+    case "quality":
+      return qualityIssues(t).length > 0;
+    case "stats":
+      return true;
     case "playlist":
       return lib.playlists.find((p) => p.id === f.id)?.trackIds.includes(t.id) ?? false;
     case "folder": {

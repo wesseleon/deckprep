@@ -96,6 +96,8 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
                 skip: false,
                 error: None,
                 current_cues: vec![],
+                favorite: false,
+                current_favorite: false,
                 cues: vec![],
                 analyze_path: String::new(),
             };
@@ -131,6 +133,8 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
             }
             if let Some(t) = by_path.get(&sp) {
                 item.pdb_id = Some(t.id);
+                item.current_favorite = t.rating >= 5;
+                item.favorite = item.current_favorite;
                 let analysis_ok = !t.analyze_path.is_empty() && root.join(t.analyze_path.trim_start_matches('/')).is_file();
                 let same_size = t.file_size as u64 == item.info.size.min(u32::MAX as u64);
                 item.status = if analysis_ok && same_size { Status::Ready } else { Status::Outdated };

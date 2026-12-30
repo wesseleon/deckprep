@@ -27,6 +27,7 @@ function track(i: number): TrackItem {
     info: { duration: 200 + i * 7, bitrate: 320, sampleRate: 44100, bitDepth: 16, size: 9_000_000 + i * 1000, format: i % 5 === 0 ? "flac" : "mp3", lossless: i % 5 === 0 },
     current, proposed: status === "ready" && i % 2 ? current : proposed, currentArt: null, proposedArt: null,
     analysis: status === "ready" ? null : { bpm, gridStart: 0.112, key, beatConfidence: 0.8, keyConfidence: 0.3, lufs: -8.4, energy: 7, duration: 200 },
+    favorite: i % 5 === 1, currentFavorite: i % 5 === 1,
     candidates: i % 3 === 0 ? [{ source: "deezer", tags: proposed, duration: 200, artworkUrl: null, score: 0.93, url: null }, { source: "itunes", tags: proposed, duration: 201, artworkUrl: null, score: 0.74, url: null }] : [],
     pdbId: status === "new" ? null : i, fixExtension: i === 5 ? "m4a" : null, convertTo: i % 5 === 0 ? "FLAC 16-bit 44.1 kHz" : null, skip: i === 9, error: i === 11 ? "Couldn't decode: unexpected end of file" : null,
     currentCues: [], cues: i === 2 ? [{ slot: 1, ms: 32_000, loopEndMs: null, comment: "", color: 0 }] : [],
@@ -70,6 +71,26 @@ const handlers: Record<string, (a: Record<string, unknown>) => unknown> = {
   lookup_tracks: () => new Promise((r) => setTimeout(r, 1200)),
   open_library: () => library,
   get_library: () => library,
+  // A made-up 3-band waveform: an intro, a breakdown at 60 % and a drop.
+  get_waveform: () => {
+    const b: number[] = [];
+    for (let i = 0; i < 400; i++) {
+      const f = i / 400;
+      const beat = (i % 8) < 2 ? 1 : 0.7;
+      const level = f < 0.1 ? 0.45 : f > 0.58 && f < 0.66 ? 0.3 : f > 0.92 ? 0.4 : 0.95;
+      const bass = f > 0.58 && f < 0.66 ? 0.05 : level * beat;
+      b.push(Math.round(255 * bass), Math.round(200 * level * (0.8 + 0.2 * Math.sin(i))), Math.round(150 * level * ((i % 4) === 0 ? 1 : 0.6)));
+    }
+    return btoa(String.fromCharCode(...b));
+  },
+  find_libraries: () => [
+    { app: "serato", path: "/Volumes/STICK/_Serato_" },
+    { app: "traktor", path: "/Users/dj/Documents/Native Instruments/Traktor 3.11.1/collection.nml" },
+  ],
+  import_library: (a) =>
+    new Promise((r) =>
+      setTimeout(() => r({ app: String(a.path).endsWith(".nml") ? "traktor" : String(a.path).endsWith(".xml") ? "rekordbox" : "serato", found: 1240, matched: library.tracks.length, details: 12, cues: 31, favorites: 6, playlists: 4, ids: [] }), 900),
+    ),
   update_track: (a) => {
     const t = library.tracks.find((x) => x.id === a.id)!;
     t.proposed = a.proposed as Tags;
@@ -89,7 +110,7 @@ export function installMock() {
       if (cmd.startsWith("plugin:")) return cmd.endsWith("listen") ? ++n : null;
       const h = handlers[cmd];
       if (!h) throw `mock: ${cmd} not available in the browser`;
-      return structuredClone(h(args ?? {}));
+      return structuredClone(await h(args ?? {}));
     },
   };
   (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };

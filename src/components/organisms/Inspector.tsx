@@ -1,10 +1,12 @@
-import { player, usePlayer } from "../../player";
+import { player, usePlayer, usePlayerTime } from "../../player";
+import { useWaveform } from "../../waveform";
 import { popupMenu } from "../../contextMenu";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, CAMELOT, changedFields, cuesChanged, formatCue, HOT_CUE_LETTERS, type CuePoint, formatDuration, keyLabel, type Settings, type Tags, type TrackItem, hotCueStyle } from "../../api";
 import { Badge, Button, Icon, Popup, Switch, TextField } from "../atoms";
-import { CandidateRow, CoverArt, FieldGroup, FormNote, FormRow, FormRows } from "../molecules";
+import { CandidateRow, CoverArt, FieldGroup, FormNote, FormRow, FormRows, LoudnessMeter, Waveform } from "../molecules";
+import { qualityChecked, qualityIssues } from "../../quality";
 
 interface Props {
   tracks: TrackItem[];
@@ -21,6 +23,12 @@ interface Props {
   onReveal: (path: string) => void;
   onCues: (id: string, cues: CuePoint[]) => void;
   onSuggestCues: (id: string) => void;
+  /** Turns favourite on or off for these tracks. */
+  onFavorite: (ids: string[], on: boolean) => void;
+  /** Measures loudness, energy and quality of these tracks. */
+  onCheck: (ids: string[]) => void;
+  /** The stick's median loudness, LUFS, for the meter's tick. */
+  loudnessMedian: number | null;
 }
 
 /** The hot cue edits both inspectors offer. */
@@ -46,6 +54,14 @@ export const hotCues = {
   },
 };
 
+/** The 3-band waveform over the hot cue strip; a click plays from there. */
+function CueWaveform({ t, loaded, duration }: { t: TrackItem; loaded: boolean; duration: number }) {
+  const data = useWaveform(t);
+  const time = usePlayerTime();
+  if (!data || !duration) return null;
+  return <Waveform data={data} position={loaded ? Math.min(1, time / duration) : null} onSeek={(at) => player.playFrom(t, at * duration)} label={`Waveform of ${t.proposed.title || t.fileName}`} />;
+}
+
 function HotCues({ t, onCues, onSuggest }: { t: TrackItem; onCues: Props["onCues"]; onSuggest: Props["onSuggestCues"] }) {
   const pl = usePlayer();
   const loaded = pl.track?.id === t.id;
@@ -55,6 +71,7 @@ function HotCues({ t, onCues, onSuggest }: { t: TrackItem; onCues: Props["onCues
   return (
     <FieldGroup title="Hot Cues">
       <div className="hot-cues">
+        <CueWaveform t={t} loaded={loaded} duration={duration / 1000} />
         {by.size > 0 && duration > 0 && (
           <div className="hot-cues__strip" aria-hidden>
             {[...by.values()].map((c) => (
@@ -122,7 +139,7 @@ function useDraft(t: TrackItem) {
   return [draft, setDraft] as const;
 }
 
-function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onClearArt, onReveal, onCues, onSuggestCues }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
+function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onClearArt, onReveal, onCues, onSuggestCues, onFavorite, onCheck, loudnessMedian }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
   const pl = usePlayer();
   const playing = pl.track?.id === t.id && pl.playing;
   const [draft, setDraft] = useDraft(t);
@@ -190,6 +207,16 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
         >
           <CoverArt art={art} label={t.proposedArt ? "New cover" : "Cover"} />
           <div className="info-head__actions">
+            <button
+              type="button"
+              className={t.favorite ? "info-head__action info-head__action--favorite" : "info-head__action"}
+              onClick={() => onFavorite([t.id], !t.favorite)}
+              aria-pressed={t.favorite}
+              aria-label="Favourite"
+              title={t.favorite ? "Favourite: five stars and in “Favourites” on Pioneer and Engine DJ players. Click to remove." : "Mark as Favourite"}
+            >
+              <Icon name={t.favorite ? "heartFill" : "heart"} small />
+            </button>
             <button type="button" className="info-head__action" onClick={() => onChooseArt(t.id)} aria-label="Choose a cover" title="Choose a cover…">
               <Icon name="image" small />
             </button>
@@ -304,17 +331,36 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
             <FormRow label="First Beat" readOnly>
               <span className="form-row__text">{a.gridStart.toFixed(3)} s</span>
             </FormRow>
-            {a.lufs !== null && (
-              <FormRow label="Loudness" readOnly>
-                <span className="form-row__text">{a.lufs.toFixed(1)} LUFS</span>
-              </FormRow>
-            )}
             <FormRow label="Energy" readOnly>
               <span className="form-row__text">{a.energy} of 10</span>
             </FormRow>
           </FormRows>
         </FieldGroup>
       )}
+
+      {a?.lufs != null && (
+        <FieldGroup title="Loudness">
+          <LoudnessMeter lufs={a.lufs} peakDb={a.peakDb} median={loudnessMedian} />
+        </FieldGroup>
+      )}
+
+      <FieldGroup title="Quality">
+        {qualityIssues(t).map((q) => (
+          <p key={q.kind} className="notice notice--orange">
+            {q.text}
+          </p>
+        ))}
+        {qualityChecked(t) ? (
+          qualityIssues(t).length === 0 && <p className="form-note">No problems found: full frequency range, no clipping, both channels.</p>
+        ) : (
+          <FormNote>
+            Not checked yet.{" "}
+            <Button variant="plain" disabled={busy} onClick={() => onCheck([t.id])}>
+              Check Audio
+            </Button>
+          </FormNote>
+        )}
+      </FieldGroup>
 
       <FieldGroup title="File">
         {t.error && <p className="notice notice--red">{t.error}</p>}
@@ -432,7 +478,7 @@ function parseField(k: string, raw: string): unknown {
 }
 
 /** What the native inspector shows, worded here so the Swift side only lays it out. */
-function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"], loadedId: string | null, checking: string | null, playing = false) {
+function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"], loadedId: string | null, checking: string | null, playing = false, loudnessMedian: number | null = null, wave = "") {
   const keys = [{ value: "", label: "None" }, ...CAMELOT.map((c) => ({ value: c, label: notation === "musical" ? `${keyLabel(c, notation)} (${c})` : `${c} (${keyLabel(c, "musical")})` }))];
   if (tracks.length === 1) {
     const t = tracks[0];
@@ -450,7 +496,6 @@ function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"], load
           { label: "Tempo", value: `${a.bpm.toFixed(2)} BPM`, check: a.beatConfidence < 0.4 ? "The beat was hard to follow, for example through a long breakdown or loose drums. The tempo may be off, often by half or double." : undefined },
           { label: "Key", value: keyLabel(a.key, notation), check: a.keyConfidence < 0.4 ? `Another key fitted almost as well, usually ${relative(a.key)}, which has the same notes. Check it by ear before mixing in key.` : undefined },
           { label: "First Beat", value: `${a.gridStart.toFixed(3)} s` },
-          ...(a.lufs !== null ? [{ label: "Loudness", value: `${a.lufs.toFixed(1)} LUFS` }] : []),
           { label: "Energy", value: `${a.energy} of 10` },
         ]
       : [];
@@ -475,6 +520,7 @@ function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"], load
         canRevert: changed.size > 0 || !!t.proposedArt || cuesChanged(t),
         cues: hotCues.list(t).map((c) => ({ slot: c.slot, letter: HOT_CUE_LETTERS[c.slot - 1], time: formatCue(c.ms), comment: c.comment, ms: c.ms })),
         durationMs: (t.analysis?.duration || t.info.duration) * 1000,
+        wave: wave || null,
         cueLoaded: loadedId === t.id,
         playing: loadedId === t.id && playing,
         cueChecking: loadedId === t.id ? checking : null,
@@ -495,6 +541,10 @@ function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"], load
           { label: "Size", value: `${(t.info.size / 1048576).toFixed(1)} MB` },
         ],
         skip: t.skip,
+        favorite: t.favorite,
+        loudness: a?.lufs != null ? { lufs: a.lufs, peak: a.peakDb ?? null, median: loudnessMedian } : null,
+        quality: qualityIssues(t).map((q) => q.text),
+        qualityChecked: qualityChecked(t),
       },
     };
   }
@@ -559,7 +609,8 @@ function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
   const pl = usePlayer();
   const loadedId = pl.track?.id ?? null;
   const checking = pl.checking ? `${pl.checking.at} of ${pl.checking.of}` : null;
-  const view = useMemo(() => nativeView(p.tracks, p.notation, loadedId, checking, pl.playing), [p.tracks, p.notation, loadedId, checking, pl.playing]);
+  const wave = useWaveform(p.tracks.length === 1 ? p.tracks[0] : null);
+  const view = useMemo(() => nativeView(p.tracks, p.notation, loadedId, checking, pl.playing, p.loudnessMedian, wave), [p.tracks, p.notation, loadedId, checking, pl.playing, p.loudnessMedian, wave]);
   const visible = !p.covered && (p.shown !== false || sliding);
   useEffect(() => {
     if (rect) api.nativeInspector({ visible, frame: rect, busy: p.busy, ...view }).catch(() => {});
@@ -599,6 +650,12 @@ function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
         case "clearArt":
           if (e.id) q.onClearArt(e.id);
           break;
+        case "favorite":
+          if (e.ids ?? e.id) q.onFavorite(e.ids ?? [e.id!], !!e.value);
+          break;
+        case "check":
+          if (e.id) q.onCheck([e.id]);
+          break;
         case "artData":
           if (e.id && e.data) q.onArtData(e.id, Uint8Array.from(atob(e.data), (c) => c.charCodeAt(0)));
           break;
@@ -634,6 +691,9 @@ function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
           break;
         case "jumpCue":
           if (t && e.slot) hotCues.jump(t, e.slot);
+          break;
+        case "seek":
+          if (t && typeof e.value === "number") player.playFrom(t, e.value * (t.analysis?.duration || t.info.duration));
           break;
       }
     });

@@ -4,11 +4,13 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, changedFields, needOf, type CuePoint, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
+import { api, changedFields, DJ_APP_NAME, needOf, type CuePoint, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
 import { duplicates, folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
 import { installMacMenu, type MenuActions } from "./menu";
-import { ApplyDialog, DropZone, hotCues, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
+import { ApplyDialog, DropZone, hotCues, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Stats, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
 import { player } from "./player";
+import { median, qualityIssues } from "./quality";
+import { cleanUpNames } from "./cleanup";
 import { popupMenu, revealLabel } from "./contextMenu";
 import { useStatus, n, toast } from "./feedback";
 import { listen } from "@tauri-apps/api/event";
@@ -29,6 +31,11 @@ const FILTER_TITLE: Record<string, string> = {
   ready: "Ready",
   problems: "Needs a Look",
   duplicates: "Duplicates",
+  favorites: "Favourites",
+  quality: "Quality Check",
+  stats: "Stats",
+  noGenre: "No Genre",
+  noCover: "No Cover",
 };
 
 export default function App({ platform = "linux" }: { platform?: string }) {
@@ -217,8 +224,11 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       ready: ts.filter((t) => needOf(t) === "ready" && !t.skip).length,
       problems: ts.filter(hasProblem).length,
       duplicates: duplicates(ts).size,
+      favorites: ts.filter((t) => t.favorite).length,
+      quality: ts.filter((t) => qualityIssues(t).length > 0).length,
     };
   }, [library]);
+  const loudnessMedian = useMemo(() => median((library?.tracks ?? []).map((t) => t.analysis?.lufs).filter((v): v is number => v != null)), [library]);
   const selectedTracks = useMemo(() => (library ? library.tracks.filter((t) => selected.has(t.id)) : []), [library, selected]);
   /** What the toolbar's actions work on: the selection, or everything shown. */
   const scope = selectedTracks.length > 0 ? selectedTracks : visible;
@@ -253,11 +263,35 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     run(TASK.ai, async () => replace(await api.aiNames(scope.map((t) => t.id))), { title: `Cleaned up ${n(scope.length, "name")}` });
   };
   const saveTrack = (t: TrackItem, proposed: Tags, skip: boolean) => api.updateTrack(t.id, proposed, skip).then((t) => replace([t]), (e) => toast("error", "Couldn’t save the change", { detail: String(e) }));
-  const bulk = (ids: string[], field: keyof Tags | "skip", value: unknown) => api.updateTracks(ids, field, value).then((ts) => {
+  const bulk = (ids: string[], field: keyof Tags | "skip" | "favorite", value: unknown) => api.updateTracks(ids, field, value).then((ts) => {
       replace(ts);
       flashIds(ids);
       toast("success", `Changed ${n(ids.length, "track")}`);
     }, (e) => toast("error", "Couldn’t save the change", { detail: String(e) }));
+  // Clean Up Names: genre spellings and "feat." forms, as proposed changes to review.
+  const cleanUp = async () => {
+    if (!library) return;
+    const changes = cleanUpNames(library.tracks);
+    if (!changes.length) {
+      toast("info", "Names are already tidy", { detail: "No genre spellings or featured-artist forms to even out." });
+      return;
+    }
+    const groups = new Map<string, { field: "genre" | "artist" | "title"; to: string; ids: string[] }>();
+    for (const c of changes) {
+      const k = `${c.field}\u0001${c.to}`;
+      const g = groups.get(k) ?? { field: c.field, to: c.to, ids: [] };
+      g.ids.push(c.id);
+      groups.set(k, g);
+    }
+    try {
+      for (const g of groups.values()) replace(await api.updateTracks(g.ids, g.field, g.to));
+      const ids = [...new Set(changes.map((c) => c.id))];
+      flashIds(ids);
+      toast("success", `Tidied names on ${n(ids.length, "track")}`, { detail: "Shown in orange in Changes to Write. Nothing is written until you apply." });
+    } catch (e) {
+      toast("error", "Couldn’t tidy the names", { detail: String(e) });
+    }
+  };
   const revert = (id: string) => api.revertTrack(id).then((t) => {
       replace([t]);
       toast("info", "Changes undone", { detail: t.current.title ?? undefined });
@@ -292,6 +326,12 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     setFilter({ kind: "playlist", id: pl.id });
     toast("success", `Imported “${pl.name}”`, { detail: pl.missing.length ? `${n(pl.trackIds.length, "track")} matched, ${pl.missing.length} not on this stick.` : `All ${n(pl.trackIds.length, "track")} matched.` });
     return pl;
+  };
+  const importLibrary = async (path: string) => {
+    const s = await api.importLibrary(path);
+    setLibrary(await api.getLibrary());
+    if (s.matched) toast("success", `Imported from ${DJ_APP_NAME[s.app]}`, { detail: `${n(s.matched, "track")} matched. Check the changes, then Apply.` });
+    return s;
   };
   // Hot cues from the keyboard, as on the players: 1–8 jumps to A–H of the loaded track, Shift sets it at the playhead.
   const libraryRef = useRef(library);
@@ -330,6 +370,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       ...(list.length === 1 ? [{ text: "Choose Cover…", action: () => chooseArt(t.id) }] : []),
       "-",
       { text: "Revert to Tags in File", enabled: list.some((x) => changedFields(x).length > 0 || !!x.proposedArt), action: () => list.forEach((x) => revert(x.id)) },
+      { text: "Favourite", checked: list.every((x) => x.favorite), action: () => bulk(ids, "favorite", !list.every((x) => x.favorite)) },
       { text: "Leave Out When Applying", checked: skipped, action: () => bulk(ids, "skip", !skipped) },
       "-",
       { text: list.length > 1 ? "Copy File Paths" : "Copy File Path", action: () => navigator.clipboard.writeText(list.map((x) => x.path).join("\n")) },
@@ -550,6 +591,14 @@ export default function App({ platform = "linux" }: { platform?: string }) {
             onOpenFolder={openFolder}
             onImport={() => setImporting(true)}
             onRemovePlaylist={removePlaylist}
+            onPlaySet={(id) => {
+              const pl = library.playlists.find((p) => p.id === id);
+              const byId = new Map(library.tracks.map((t) => [t.id, t]));
+              const list = (pl?.trackIds ?? []).map((i) => byId.get(i)).filter((t): t is TrackItem => !!t);
+              if (!list.length) return toast("info", "Nothing to play", { detail: "None of this playlist’s tracks are open here." });
+              setFilter({ kind: "playlist", id });
+              player.playSet(list);
+            }}
           />
           <main className="main">
             {update && <UpdateBanner u={update} onInstall={installUpdate} onDismiss={() => setUpdate(null)} />}
@@ -588,7 +637,18 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                     if (a !== undefined) setAnchor(a);
                   },
                   onMenu: trackMenu,
+                  onFavorite: (t: TrackItem) => bulk(selected.has(t.id) ? [...selected] : [t.id], "favorite", !t.favorite),
                 };
+                if (filter.kind === "stats" && library)
+                  return (
+                    <Stats
+                      tracks={library.tracks}
+                      notation={s?.keyNotation ?? "camelot"}
+                      onFilter={setFilter}
+                      onCleanUp={cleanUp}
+                      onCheckAudio={(ids) => run(TASK.analyze, () => api.analyze(ids), { title: `Checked ${n(ids.length, "track")}`, detail: "Loudness, energy and quality are measured. Tempo and key you set stay as they are." })}
+                    />
+                  );
                 if (view === "icons") return <TrackGrid {...props} />;
                 return <TrackTable {...props} flash={flash} />;
               })()}
@@ -624,6 +684,9 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                 onReveal={reveal}
                 onCues={setCues}
                 onSuggestCues={suggestCues}
+                onFavorite={(ids, on) => bulk(ids, "favorite", on)}
+                onCheck={(ids) => run(TASK.analyze, () => api.analyze(ids), { title: `Checked ${n(ids.length, "track")}`, detail: "Loudness, energy and quality are measured." })}
+                loudnessMedian={loudnessMedian}
               />
               </div>
             </div>
@@ -640,7 +703,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       {touring && webTour && <Onboarding view={settings} platform={platform} onDone={() => setTouring(false)} />}
       <Toasts />
       {dragging && <DropZone />}
-      {importing && <ImportDialog onImport={importPlaylist} onClose={() => setImporting(false)} />}
+      {importing && <ImportDialog native={native} onImport={importPlaylist} onImportLibrary={importLibrary} onClose={() => setImporting(false)} />}
       {applying && library && s && (
         <ApplyDialog
           library={library}

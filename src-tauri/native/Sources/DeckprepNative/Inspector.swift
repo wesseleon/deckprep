@@ -9,6 +9,7 @@ struct IFrame: Codable { let x, y, width, height: Double }
 struct IKey: Codable, Hashable { let value, label: String }
 struct IRow: Codable, Hashable { let label, value: String; var check: String? }
 struct INotice: Codable, Hashable { let tone, text: String }
+struct ILoudness: Codable, Hashable { let lufs: Double; let peak: Double?; let median: Double? }
 struct ICue: Codable, Hashable { let slot: Int; let letter, time, comment: String; var ms: Double? = nil }
 struct ICand: Codable, Hashable { let index: Int; let title, detail, source: String; let pct: Int; let art: String? }
 
@@ -25,12 +26,18 @@ struct IOne: Codable {
     let file: [IRow]
     let skip: Bool
     var cues: [ICue]? = nil
+    /// 400 columns of low, mid, high (0–255), base64.
+    var wave: String? = nil
     var cueLoaded: Bool? = nil
     /// This track is the one playing (not paused).
     var playing: Bool? = nil
     var cueFree: Bool? = nil
     var durationMs: Double? = nil
     var cueChecking: String? = nil
+    var favorite: Bool? = nil
+    var loudness: ILoudness? = nil
+    var quality: [String]? = nil
+    var qualityChecked: Bool? = nil
 }
 
 struct IMany: Codable {
@@ -296,6 +303,18 @@ private struct Cover: View {
                 .help(playing ? "Pause" : "Play")
                 .buttonStyle(Hovered(shape: Circle()))
                 .coverGroup(Circle())
+                // Favourite, as in Music: five stars and the "Favourites" playlist on the players.
+                let fav = t.favorite ?? false
+                Button { m.op("favorite", ["value": !fav]) } label: {
+                    Label(fav ? "Favourite" : "Mark as Favourite", systemImage: fav ? "heart.fill" : "heart")
+                        .foregroundStyle(fav ? AnyShapeStyle(Color.pink) : AnyShapeStyle(.primary))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .help(fav ? "Favourite: five stars and in “Favourites” on Pioneer and Engine DJ players. Click to remove." : "Mark as Favourite")
+                .accessibilityAddTraits(fav ? .isSelected : [])
+                .buttonStyle(Hovered(shape: Circle()))
+                .coverGroup(Circle())
                 // The cover's own buttons sit together, like a toolbar group, so the trash
                 // reads as "remove this cover", not "delete the song".
                 HStack(spacing: 0) {
@@ -442,6 +461,28 @@ private struct OneTrack: View {
                     }
                 }
             }
+            if let l = t.loudness {
+                Section("Loudness") { LoudnessMeter(l: l) }
+            }
+            Section("Quality") {
+                ForEach(t.quality ?? [], id: \.self) { q in
+                    Label {
+                        Text(q)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                }
+                if t.qualityChecked ?? false {
+                    if (t.quality ?? []).isEmpty {
+                        Label("No problems found: full frequency range, no clipping, both channels.", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    LabeledContent("Not checked yet") {
+                        Button("Check Audio") { m.op("check") }.disabled(busy)
+                    }
+                }
+            }
             Section {
                 ForEach(t.notices, id: \.text) { n in
                     Label {
@@ -547,6 +588,46 @@ private struct ManyTracks: View {
     }
 }
 
+/// The 3-band waveform as the CDJ-3000 draws it: bass in blue, mids in amber, highs in
+/// white, mirrored around the middle, on a dark panel. A click plays from there.
+private struct ThreeBandWave: View {
+    let columns: [UInt8]
+    let seek: (Double) -> Void
+    private static let colours: [Color] = [
+        Color(red: 0x2A / 255, green: 0x64 / 255, blue: 0xE0 / 255),
+        Color(red: 0xF0 / 255, green: 0xA5 / 255, blue: 0x2A / 255),
+        Color(red: 0xF4 / 255, green: 0xF6 / 255, blue: 0xF8 / 255),
+    ]
+    private static let scale: [CGFloat] = [1, 0.85, 0.6]
+
+    var body: some View {
+        GeometryReader { g in
+            Canvas { ctx, size in
+                let n = columns.count / 3
+                guard n > 0 else { return }
+                let mid = size.height / 2
+                let step = max(1, size.width / CGFloat(n))
+                for band in 0..<3 {
+                    var path = Path()
+                    for i in 0..<n {
+                        let v = CGFloat(columns[i * 3 + band]) / 255 * mid * Self.scale[band]
+                        guard v >= 0.5 else { continue }
+                        path.addRect(CGRect(x: CGFloat(i) * size.width / CGFloat(n), y: mid - v, width: step, height: v * 2))
+                    }
+                    ctx.fill(path, with: .color(Self.colours[band]))
+                }
+            }
+            .background(Color(red: 0x10 / 255, green: 0x14 / 255, blue: 0x18 / 255))
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .local) { p in seek(max(0, min(1, p.x / max(1, g.size.width)))) }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Waveform")
+        .accessibilityHint("Click to play from there")
+    }
+}
+
 /// Hot cues A–H as the players show them: eight pads, and where each sits in the track.
 private struct HotCuePads: View {
     @ObservedObject var m: InspectorModel
@@ -557,6 +638,10 @@ private struct HotCuePads: View {
     var body: some View {
         let cues = Dictionary(uniqueKeysWithValues: (t.cues ?? []).map { ($0.slot, $0) })
         VStack(spacing: 10) {
+            if let w = t.wave, let data = Data(base64Encoded: w), !data.isEmpty {
+                ThreeBandWave(columns: [UInt8](data)) { at in m.op("seek", ["value": at]) }
+                    .frame(height: 56)
+            }
             if let d = t.durationMs, d > 0, !(t.cues ?? []).isEmpty {
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
@@ -649,5 +734,61 @@ private struct Hovered<S: Shape>: ButtonStyle {
                 .onHover { h.on = $0 }
                 .animation(.easeOut(duration: 0.12), value: h.on)
         }
+    }
+}
+
+
+/// How loud a track is against the rest of the stick, so the gain needs no guessing.
+private struct LoudnessMeter: View {
+    let l: ILoudness
+    private let lo = -20.0, hi = -4.0
+    private func at(_ v: Double) -> Double { min(1, max(0, (v - lo) / (hi - lo))) }
+    var advice: String {
+        guard let m = l.median else { return "" }
+        let o = (l.lufs - m).rounded(toPlaces: 1)
+        if abs(o) < 1.5 { return "As loud as most of this stick." }
+        return o > 0
+            ? String(format: "%.1f dB louder than most of this stick: turn the gain down a little.", o)
+            : String(format: "%.1f dB quieter than most of this stick: turn the gain up a little.", -o)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(String(format: "%.1f", l.lufs)).font(.title3.weight(.semibold)).monospacedDigit()
+                + Text(" LUFS").font(.caption).foregroundColor(.secondary)
+                Spacer()
+                if let p = l.peak {
+                    Text(String(format: "Peak %.1f dBFS", p > -0.05 ? 0 : p)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Capsule()
+                        .fill(LinearGradient(colors: [.green, .accentColor, .orange], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: g.size.width * at(l.lufs))
+                    if let m = l.median {
+                        Capsule().fill(.primary).frame(width: 2, height: 12)
+                            .offset(x: g.size.width * at(m) - 1)
+                            .help(String(format: "Most of this stick: %.1f LUFS", m))
+                    }
+                }
+            }
+            .frame(height: 12)
+            .accessibilityElement()
+            .accessibilityLabel("Loudness")
+            .accessibilityValue(String(format: "%.1f LUFS", l.lufs))
+            if !advice.isEmpty {
+                Text(advice).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private extension Double {
+    func rounded(toPlaces p: Int) -> Double {
+        let f = pow(10, Double(p))
+        return (self * f).rounded() / f
     }
 }

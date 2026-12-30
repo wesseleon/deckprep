@@ -5,24 +5,67 @@
 <h1 align="center">Deckprep</h1>
 
 <p align="center">
-  <a href="https://github.com/wesseleon/deckprep/releases/latest"><img src="https://img.shields.io/badge/Download_for_macOS-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
-  <a href="https://github.com/wesseleon/deckprep/releases/latest"><img src="https://img.shields.io/badge/Download_for_Windows-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8%2BPC9zdmc%2B" alt="Download for Windows"></a>
-  <a href="https://github.com/wesseleon/deckprep/releases/latest"><img src="https://img.shields.io/badge/Download_for_Linux-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
+  <a href="https://github.com/wesseleon/deckprep/releases/latest/download/Deckprep_macOS.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
+  <a href="https://github.com/wesseleon/deckprep/releases/latest/download/Deckprep_Windows-setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-0078D4?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8%2BPC9zdmc%2B" alt="Download for Windows"></a>
+  <a href="https://github.com/wesseleon/deckprep/releases/latest/download/Deckprep_Linux.AppImage"><img src="https://img.shields.io/badge/Download_for_Linux-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
 </p>
 
 Get your music ready for Pioneer CDJs and XDJs without rekordbox. Open a USB stick or a music folder; Deckprep shows which tracks are ready for the players and which still need work, fills in BPM, key (Camelot), covers and details, lets you check and change everything, and then writes a stick the players read: waveforms, beat grids, BPM and key included.
 
 Runs on macOS, Windows and Linux, in light and dark, with the look of each system.
 
+![Deckprep with the demo library: the track list and the inspector](docs/screenshots/library.png)
+
 ## What it does
 
 - **Reads a stick as it is.** Tracks rekordbox already exported stay as they are, with their cue points and waveforms. New or changed files are marked *Needs processing*.
-- **Analysis.** BPM, beat grid, key and loudness are worked out on your computer (no AI, no upload). Waveforms are written in the formats the players show: preview, scrolling and colour.
-- **Details and covers.** Matches come from Deezer and Apple Music (no account needed). Spotify and SoundCloud playlists can be imported to match your files to the right releases.
+- **Analysis.** BPM, beat grid, key, energy (1–10) and loudness are worked out on your computer. Waveforms are written in the formats the players show: preview, scrolling, colour, and the CDJ-3000's 3-band waveform (bass, mids and highs). The inspector shows the 3-band waveform with the hot cues; click it to play from there.
+- **Loudness meter.** Each track's loudness (LUFS) and peak, set against the rest of the stick, with a hint such as "3 dB louder than most of this stick: turn the gain down a little".
+- **Quality check.** Finds "lossless" files made from MP3s (the highs stop at about 16 kHz), low-bitrate files, clipping, mono or a silent channel, long silence at the start or end, and sample rates older players can't play. Each gets a plain reason in the inspector and under *Quality Check* in the sidebar.
+  ![The quality check on a "lossless" file made from an MP3](docs/screenshots/quality.png)
+- **Favourites.** Click the heart on a track. On the stick it gets five stars and goes into a *Favourites* playlist, so you find it on Pioneer and Engine DJ players. Favourites are read back from the stick next time.
+- **Stats.** Genres, a Camelot key wheel, BPM and energy spread, loudness, formats, sample rates and eras for the stick or folder, plus a library health score with one-click fixes.
+- **Clean up names.** Evens out genre spellings ("deep-house", "Deep House ") and artist names ("KINGS OF TOMORROW", "ft." and "feat."). Changes show up for review like any other.
+- **Import from rekordbox, Traktor and Serato.** Choose File → Import (or + next to Playlists), then *DJ App*. Deckprep finds Traktor's `collection.nml` and Serato's `_Serato_` folder on its own; for rekordbox, export its collection as XML first. Missing tags, hot cues, five-star ratings (as favourites) and playlists come across, for review before Apply.
+- **Play a set.** Right-click a playlist and choose *Play Set*: its tracks play in order, each from its first cue.
+- **Details and covers.** Matches come from Deezer and Apple Music (no account needed). Spotify and SoundCloud playlists, or a pasted tracklist, can be imported to match your files to the right releases.
 - **One file format.** Optionally converts everything to FLAC, AIFF, WAV or MP3 at a bit depth and sample rate you choose. MP3 and AAC files are left alone unless you ask, since converting them only makes them bigger.
 - **Review first.** Every change shows the old value next to it; nothing is written until you press Apply. The stick's previous library is backed up in `PIONEER/DECKPREP/`.
 - **Save location.** Write to the open stick, or copy everything to another folder or stick.
-- **Optional AI.** With your own Anthropic API key, *Fix Names* asks Claude to split messy file names into artist, title and mix. Only names and tags are sent.
+
+![Stats for the demo library: health score, genres, key wheel, BPM and energy](docs/screenshots/stats.png)
+
+## Without AI, and with AI
+
+Almost everything works without AI, without an account and offline (apart from looking up details online):
+
+| Works without AI | Needs AI |
+|---|---|
+| Reading and writing the stick, waveforms, beat grids | *Fix Names*: splitting messy file names such as `artist_-_title_(extended_mix)_320` into artist, title and mix |
+| BPM, key, energy and loudness (measured on your computer) | |
+| Quality check, favourites, stats, health score | |
+| Clean Up Names (fixed rules, no AI) | |
+| Details and covers from Deezer and Apple Music | |
+| Importing Spotify and SoundCloud playlists or a pasted tracklist | |
+| Importing rekordbox, Traktor and Serato libraries | |
+| Converting formats | |
+
+For *Fix Names* you choose where the AI runs, in Settings → AI:
+
+- **On your computer, nothing leaves it:** Apple Intelligence (macOS), Windows AI (Foundry Local), Ollama, LM Studio or oMLX.
+- **Online, with your own account:** Claude, ChatGPT, OpenRouter, or any OpenAI-compatible server. Only file names and tags are sent, never the audio.
+
+## Quick guide
+
+1. **Open a stick or folder.** Pick it in the sidebar, or drop a folder on the window. Deckprep reads what's there; nothing changes yet.
+2. **Analyze.** New tracks are marked *Needs processing*. Press **Analyze** to measure BPM, key, energy, loudness and quality.
+3. **Check the details.** Select a track to see it in the inspector. Press **Find Info** for covers and tags from Deezer and Apple Music, or pick a match by hand. Messy names? **Fix Names** (needs AI) or **Clean Up Names** (in Stats, no AI).
+4. **Look at the problems.** *Needs a Look* and *Quality Check* in the sidebar list what's missing or wrong, each with a reason.
+5. **Mark favourites.** Click the heart in the list or the inspector. Coming from another app? File → Import brings your rekordbox, Traktor or Serato cues, ratings and playlists along.
+6. **Apply.** Press **Apply** and check the summary. Deckprep writes the tags, covers, analysis and playlists, and keeps a backup of the old library.
+7. **Play.** Eject the stick and put it in the player. Your tracks show with waveforms, BPM, key and covers, and favourites are in *Favourites*.
+
+The screenshots use a demo library of made-up tracks. To make it yourself: `cargo run --release -p deckprep-core --example demo_library -- ~/Music/Deckprep\ Demo`.
 
 ## Install
 
@@ -46,7 +89,7 @@ Files that are really AAC but named `.flac` (common with downloads) are found an
 
 ## Limitations
 
-- New tracks get the preview, detail and colour waveforms, but not the 3-band waveform that the CDJ-3000 can show. Tracks rekordbox analysed keep theirs.
+- The 3-band waveform's layout comes from reverse-engineering notes; how tall the players draw its values isn't documented, so it may look shorter or taller than rekordbox's on a CDJ-3000. Tracks rekordbox analysed keep their own.
 - The newer `exportLibrary.db` (OneLibrary) is not written. By default it is moved into the backup so newer players read the `export.pdb` this app writes. Turn this off in Settings if you prefer.
 - Tested by reading the result back with independent parsers. Testing on more player models and firmware is welcome; please report what you find.
 
@@ -81,7 +124,7 @@ Run the tests with `cargo test --workspace`.
 
 2. Put the public key in `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`. Forks: replace `wesseleon` in the updater endpoint and in `src/config.ts` with your own GitHub user or organisation.
 3. Add the repository secrets `TAURI_SIGNING_PRIVATE_KEY` (the key file's contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-4. Raise the version in `src-tauri/tauri.conf.json` and `package.json`, then push a tag such as `v0.2.0`. The Release workflow builds every platform and opens a draft release with `latest.json`; publish it and installed apps will offer the update.
+4. Raise the version in `src-tauri/tauri.conf.json` and `package.json`, then push a tag such as `v0.2.0`. The Release workflow builds every platform and publishes the release with `latest.json`, so the download buttons above and installed apps get it straight away. Files are named without the version (`Deckprep_macOS.dmg`, `Deckprep_Windows-setup.exe`, `Deckprep_Linux.AppImage`), which keeps the buttons pointing at the newest release.
 
 ## Credits and licences
 

@@ -42,7 +42,7 @@ pub fn waves_cache_path(cache: &Path, file: &Path) -> PathBuf {
 fn save_waves(path: &Path, w: &Waves) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     let mut out = vec![];
-    for part in [&w.preview, &w.tiny, &w.detail] {
+    for part in [&w.preview, &w.tiny, &w.detail, &w.bands] {
         out.extend((part.len() as u32).to_le_bytes());
         out.extend(part.iter());
     }
@@ -58,10 +58,28 @@ pub fn load_waves(path: &Path) -> Option<Waves> {
         parts.push(b.get(p + 4..p + 4 + n)?.to_vec());
         p += 4 + n;
     }
+    // Caches from before the 3-band waveform end here.
+    let bands = b.get(p..p + 4).and_then(|l| {
+        let n = u32::from_le_bytes(l.try_into().ok()?) as usize;
+        b.get(p + 4..p + 4 + n).map(<[u8]>::to_vec)
+    });
     let detail = parts.pop()?;
     let tiny = parts.pop()?;
     let preview = parts.pop()?;
-    Some(Waves { preview, tiny, detail })
+    Some(Waves { preview, tiny, detail, bands: bands.unwrap_or_default() })
+}
+
+const FULL_RATE: f64 = 44_100.0;
+
+/// Halves the sample rate in place: each pair averaged (a gentle low-pass, enough for analysis).
+fn halve(mut x: Vec<f32>) -> Vec<f32> {
+    let n = x.len() / 2;
+    for i in 0..n {
+        x[i] = (x[2 * i] + x[2 * i + 1]) * 0.5;
+    }
+    x.truncate(n);
+    x.shrink_to_fit();
+    x
 }
 
 /// Snaps 123.98 to 124, leaves 123.9 alone.
@@ -72,7 +90,13 @@ fn round_bpm(bpm: f64) -> f64 {
 
 /// Decodes and analyses one file, and caches its waveforms in `cache`.
 pub fn analyze(path: &Path, cache: &Path, opts: Options) -> Result<Analysis, String> {
-    let track = beatgrid::decode::decode_file(path, beatgrid::analysis::RATE).map_err(|e| format!("Couldn't decode: {}", e.0))?;
+    // Decode at the full rate for the quality checks (they need the highs up to 22 kHz),
+    // then halve it for tempo and key, which work at 22 050 Hz.
+    let full = beatgrid::decode::decode_file(path, FULL_RATE).map_err(|e| format!("Couldn't decode: {}", e.0))?;
+    let lossless = crate::tags::read(path).map(|r| r.info.lossless).unwrap_or(false);
+    let q = crate::quality::check(&full.left, &full.right, full.sample_rate, lossless);
+    let beatgrid::track::Track { left, right, .. } = full;
+    let track = beatgrid::track::Track::new(halve(left), halve(right), beatgrid::analysis::RATE);
     let range = beatgrid::TempoRange { min: opts.min_bpm, max: opts.max_bpm };
     let a = beatgrid::analysis::analyze(&track, range);
     let rate = track.sample_rate;
@@ -92,6 +116,9 @@ pub fn analyze(path: &Path, cache: &Path, opts: Options) -> Result<Analysis, Str
         lufs: a.lufs,
         energy: a.energy,
         duration,
+        peak_db: Some(q.peak_db),
+        cutoff_hz: q.cutoff_hz,
+        issues: q.issues,
     })
 }
 

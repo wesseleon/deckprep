@@ -53,6 +53,14 @@ pub struct Analysis {
     pub lufs: Option<f64>,
     pub energy: u8,
     pub duration: f64,
+    /// Highest sample level, dBFS. None for analyses from before the quality checks.
+    #[serde(default)]
+    pub peak_db: Option<f64>,
+    /// Where the highs stop sharply, when they do (an encoder's low-pass).
+    #[serde(default)]
+    pub cutoff_hz: Option<f64>,
+    #[serde(default)]
+    pub issues: Vec<crate::quality::Issue>,
 }
 
 /// Technical facts about the file, from its headers.
@@ -137,6 +145,13 @@ pub struct TrackItem {
     /// Cues as they will be written. Starts as a copy of `current_cues`.
     #[serde(default)]
     pub cues: Vec<CuePoint>,
+    /// A favourite: written as five stars and a "Favourites" playlist, which Pioneer and
+    /// Engine DJ players both show. Read back from the stick's five-star rating.
+    #[serde(default)]
+    pub favorite: bool,
+    /// Whether the stick has it as a favourite now.
+    #[serde(default)]
+    pub current_favorite: bool,
     /// The stick's analysis file for this track ("/PIONEER/USBANLZ/…/ANLZ0000.DAT"), when it has one.
     #[serde(default)]
     pub analyze_path: String,
@@ -166,7 +181,7 @@ impl CuePoint {
 impl TrackItem {
     /// Whether applying would change anything for this track.
     pub fn has_changes(&self) -> bool {
-        self.status != Status::Ready || self.current != self.proposed || self.cues != self.current_cues || self.proposed_art.is_some() || self.fix_extension.is_some() || self.convert_to.is_some()
+        self.status != Status::Ready || self.current != self.proposed || self.cues != self.current_cues || self.proposed_art.is_some() || self.fix_extension.is_some() || self.convert_to.is_some() || self.favorite != self.current_favorite
     }
 }
 

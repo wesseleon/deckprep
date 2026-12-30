@@ -39,6 +39,9 @@ pub struct Waves {
     pub tiny: Vec<u8>,
     /// 150 columns per second (PWV3, the scrolling detail).
     pub detail: Vec<u8>,
+    /// Three bytes per detail column, as the CDJ-3000 stores them: mid, high, low
+    /// (PWV7, and PWV6 resampled from it). Empty when not measured. (Added by Deckprep.)
+    pub bands: Vec<u8>,
 }
 
 pub struct Files {
@@ -356,6 +359,34 @@ fn pwv5(detail: &[u8]) -> Vec<u8> {
     tag(b"PWV5", &h, &data)
 }
 
+/// 3-band preview for the CDJ-3000: 1200 columns of mid, high, low (layout from Deep
+/// Symmetry's analysis of rekordbox's files).
+fn pwv6(bands: &[u8]) -> Vec<u8> {
+    const N: usize = 1200;
+    let cols = bands.len() / 3;
+    let mut data = Vec::with_capacity(N * 3);
+    for i in 0..N {
+        let a = i * cols / N;
+        let b = ((i + 1) * cols / N).max(a + 1).min(cols);
+        for band in 0..3 {
+            data.push((a..b).map(|c| bands[c * 3 + band]).max().unwrap_or(0));
+        }
+    }
+    let mut h = vec![];
+    h.extend(be32(3)); // bytes per entry
+    h.extend(be32(N as u32));
+    tag(b"PWV6", &h, &data)
+}
+
+/// 3-band scrolling detail for the CDJ-3000: 150 entries per second of mid, high, low.
+fn pwv7(bands: &[u8]) -> Vec<u8> {
+    let mut h = vec![];
+    h.extend(be32(3)); // bytes per entry
+    h.extend(be32((bands.len() / 3) as u32));
+    h.extend(be32(0x0096_0000)); // 150 entries per second
+    tag(b"PWV7", &h, bands)
+}
+
 /// A grid from Traktor's BPM and anchor (first downbeat, seconds): beats
 /// back to the start of the track and on to its end, the anchor on beat 1.
 pub fn grid(bpm: f64, anchor_sec: f64, duration_sec: f64) -> Vec<Beat> {
@@ -550,7 +581,13 @@ pub fn build(
             file(&t)
         }
     };
-    let two_ex = base.two_ex.as_ref().map(|src| rebuild(src, &[]));
+    // The CDJ-3000's 3-band waveform lives in its own file; older players don't read it.
+    let bands = waves.map(|w| w.bands.as_slice()).filter(|b| b.len() >= 30);
+    let two_ex = match (&base.two_ex, bands) {
+        (Some(src), _) => Some(rebuild(src, &[])),
+        (None, Some(b)) => Some(file(&[path.clone(), pwv6(b), pwv7(b)])),
+        (None, None) => None,
+    };
     Files { dat, ext, two_ex }
 }
 
@@ -600,6 +637,19 @@ mod tests {
         assert_eq!(names, [*b"PPTH", *b"PVBR", *b"PQTZ", *b"PCOB", *b"PCOB"]);
         let ext: Vec<[u8; 4]> = tags(&f.ext).into_iter().map(|t| t.0).collect();
         assert_eq!(ext, [*b"PPTH", *b"PCOB", *b"PCOB", *b"PCO2", *b"PCO2"]);
+        assert!(f.two_ex.is_none(), "no 3-band waveform, no 2EX");
+        // With 3-band columns: a 2EX holding the CDJ-3000's preview and detail.
+        let waves = Waves { preview: vec![5; 400], tiny: vec![3; 100], detail: vec![9; 300], bands: (0..900).map(|i| (i % 120) as u8).collect() };
+        let f = build("/Contents/A/B/x.mp3", &Base::default(), &beats, &cues, Some(&waves), 0);
+        let two = f.two_ex.expect("2EX");
+        assert_eq!(u32::from_be_bytes(two[8..12].try_into().unwrap()) as usize, two.len(), "len_file");
+        let t = tags(&two);
+        assert_eq!(t.iter().map(|t| t.0).collect::<Vec<_>>(), [*b"PPTH", *b"PWV6", *b"PWV7"]);
+        let (v6, v7) = (&t[1].1, &t[2].1);
+        assert_eq!((u32::from_be_bytes(v6[4..8].try_into().unwrap()), v6.len()), (20, 20 + 3600));
+        assert_eq!((u32::from_be_bytes(v7[4..8].try_into().unwrap()), v7.len()), (24, 24 + 900));
+        assert_eq!(u32::from_be_bytes(v7[16..20].try_into().unwrap()), 300, "entries");
+        assert_eq!(&v7[24..27], &[0, 1, 2]);
         // The grid reads back.
         let back = read_beats(&f.dat);
         assert_eq!(back.len(), beats.len());
@@ -610,7 +660,7 @@ mod tests {
         assert_eq!(names, [*b"PPTH", *b"PVBR", *b"PQTZ", *b"PCOB", *b"PCOB"]);
         assert_eq!(tags(&n.dat)[2].1.len(), 24);
         // With waveforms the EXT carries the colour tags rekordbox needs.
-        let waves = Waves { preview: vec![5; 400], tiny: vec![3; 100], detail: (0..3000).map(|i| (i % 32) as u8 | 0x60).collect() };
+        let waves = Waves { preview: vec![5; 400], tiny: vec![3; 100], detail: (0..3000).map(|i| (i % 32) as u8 | 0x60).collect(), bands: vec![] };
         let g = build("/Contents/A/B/x.mp3", &Base::default(), &beats, &cues, Some(&waves), 0);
         let ext: Vec<([u8; 4], Vec<u8>)> = tags(&g.ext);
         let names: Vec<[u8; 4]> = ext.iter().map(|t| t.0).collect();

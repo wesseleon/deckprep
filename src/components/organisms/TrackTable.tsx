@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEve
 import { formatDuration, keyLabel, needOf, type Settings, type Tags, type TrackItem } from "../../api";
 import { groupOf, hasProblem, type GroupBy } from "../../filters";
 import { player, usePlayer } from "../../player";
+import { popupMenu } from "../../contextMenu";
 import { Icon, StatusDot, type Tone } from "../atoms";
 import { CoverArt } from "../molecules";
 
-type SortKey = "status" | "title" | "artist" | "album" | "genre" | "bpm" | "key" | "duration" | "format";
+type SortKey = "status" | "title" | "artist" | "album" | "genre" | "bpm" | "key" | "energy" | "lufs" | "duration" | "format";
 
 interface Props {
   tracks: TrackItem[];
@@ -18,6 +19,7 @@ interface Props {
   /** Rows that just changed, highlighted for a moment. */
   flash?: Set<string>;
   group?: GroupBy;
+  onFavorite?: (t: TrackItem) => void;
 }
 
 const NEED: Record<string, { tone: Tone; label: string; rank: number }> = {
@@ -37,17 +39,45 @@ function formatLabel(t: TrackItem) {
   return t.info.lossless ? `${f} ${t.info.bitDepth}/${Math.round(t.info.sampleRate / 100) / 10}` : `${f} ${t.info.bitrate || ""}`.trim();
 }
 
-const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
-  { key: "status", label: "", className: "cell--status" },
-  { key: "title", label: "Title" },
-  { key: "artist", label: "Artist" },
-  { key: "album", label: "Album", className: "cell--album" },
-  { key: "genre", label: "Genre", className: "cell--genre" },
-  { key: "bpm", label: "BPM", className: "cell--number" },
-  { key: "key", label: "Key" },
-  { key: "duration", label: "Time", className: "cell--number" },
-  { key: "format", label: "Format", className: "cell--format" },
+interface Column {
+  key: SortKey;
+  label: string;
+  /** Its grid track: a width token or a share of the rest. */
+  width: string;
+  className?: string;
+  /** The header's tooltip, when the label is short. */
+  title?: string;
+  /** Its name in the header's menu, when the label is short. */
+  menu?: string;
+  /** Can be turned off from the header's menu. */
+  optional?: boolean;
+  /** Dropped when the list is narrower than this (px), to keep titles readable. */
+  hideBelow?: number;
+}
+
+const COLUMNS: Column[] = [
+  { key: "status", label: "", width: "var(--col-status)", className: "cell--status" },
+  { key: "title", label: "Title", width: "minmax(0, 2.6fr)" },
+  { key: "artist", label: "Artist", width: "minmax(0, 1.5fr)" },
+  { key: "album", label: "Album", width: "minmax(0, 1.4fr)", className: "cell--album", optional: true, hideBelow: 820 },
+  { key: "genre", label: "Genre", width: "minmax(0, 1fr)", className: "cell--genre", optional: true, hideBelow: 980 },
+  { key: "bpm", label: "BPM", width: "var(--col-number)", className: "cell--number", optional: true },
+  { key: "key", label: "Key", width: "var(--col-key)", optional: true },
+  { key: "energy", label: "Energy", width: "var(--col-energy)", className: "cell--number", title: "Energy from the audio, 1 (calm) to 10 (peak time)", optional: true, hideBelow: 900 },
+  { key: "lufs", label: "LUFS", menu: "Loudness (LUFS)", width: "var(--col-lufs)", className: "cell--number", title: "Loudness in LUFS. Closer to 0 is louder.", optional: true, hideBelow: 940 },
+  { key: "duration", label: "Time", width: "var(--col-time)", className: "cell--number", optional: true },
+  { key: "format", label: "Format", width: "var(--col-format)", className: "cell--format", optional: true, hideBelow: 620 },
 ];
+
+/** Columns turned off in the header's menu, kept between launches. */
+const HIDDEN_KEY = "deckprep.hiddenColumns";
+function loadHidden(): Set<SortKey> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]"));
+  } catch {
+    return new Set();
+  }
+}
 
 function value(t: TrackItem, k: SortKey): string | number {
   switch (k) {
@@ -61,6 +91,10 @@ function value(t: TrackItem, k: SortKey): string | number {
       return formatLabel(t);
     case "key":
       return t.proposed.key;
+    case "energy":
+      return t.analysis?.energy ?? 0;
+    case "lufs":
+      return t.analysis?.lufs ?? -99;
     default:
       return (t.proposed[k as keyof Tags] as string) || "";
   }
@@ -76,12 +110,31 @@ function Cell({ t, field, children, className }: { t: TrackItem; field: keyof Ta
   );
 }
 
-export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notation, empty, flash, group = "none" }: Props) {
+export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notation, empty, flash, group = "none", onFavorite }: Props) {
   const now = usePlayer();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "status", dir: 1 });
   const scroller = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState(0);
   const [height, setHeight] = useState(600);
+  const [width, setWidth] = useState(1000);
+  const [hidden, setHidden] = useState(loadHidden);
+  const columns = COLUMNS.filter((c) => !hidden.has(c.key) && !(c.hideBelow && width < c.hideBelow));
+  const template = columns.map((c) => c.width).join(" ");
+  // Right-click the header to choose columns, as in Finder and Music.
+  const columnMenu = () =>
+    popupMenu(
+      COLUMNS.filter((c) => c.optional).map((c) => ({
+        text: c.menu ?? c.label,
+        checked: !hidden.has(c.key),
+        action: () => {
+          const next = new Set(hidden);
+          if (next.has(c.key)) next.delete(c.key);
+          else next.add(c.key);
+          localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
+          setHidden(next);
+        },
+      })),
+    ).catch(() => {});
   const rowHeight = useMemo(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 40, [document.documentElement.dataset.size]); // follows the system sidebar size
 
   const sorted = useMemo(() => {
@@ -116,7 +169,10 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setHeight(el.clientHeight));
+    const ro = new ResizeObserver(() => {
+      setHeight(el.clientHeight);
+      setWidth(el.clientWidth);
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -183,14 +239,22 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
   const last = Math.min(rows.length, Math.ceil((scroll + height) / rowHeight) + 10);
 
   return (
-    <div className="table" role="grid" aria-rowcount={sorted.length}>
-      <div className="table__row table__row--header" role="row">
-        {COLUMNS.map((c) => (
+    <div className="table" role="grid" aria-rowcount={sorted.length} style={{ "--table-columns": template } as CSSProperties}>
+      <div
+        className="table__row table__row--header"
+        role="row"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          columnMenu();
+        }}
+      >
+        {columns.map((c) => (
           <button
             key={c.key}
             type="button"
             role="columnheader"
             className={["cell", "cell--header", sort.key === c.key && c.label && "cell--sorted", c.className].filter(Boolean).join(" ")}
+            title={c.title}
             onClick={() => setSort((s) => ({ key: c.key, dir: s.key === c.key ? (-s.dir as 1 | -1) : 1 }))}
             aria-sort={sort.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}
           >
@@ -241,39 +305,9 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
                   onMenu?.(t);
                 }}
               >
-                <span className="cell cell--status">
-                  {playing ? <Icon name={now.playing ? "volume" : "pause"} small label={now.playing ? "Playing" : "Paused"} /> : hasProblem(t) && !t.error ? <Icon name="alert" small label="Needs a look" /> : <StatusDot tone={st.tone} title={st.label} />}
-                </span>
-                <Cell t={t} field="title" className="cell--title">
-                  <CoverArt art={t.proposedArt ?? t.currentArt} size="thumb" />
-                  <span className="cell__text">{t.proposed.title || <span className="cell__placeholder">{t.fileName}</span>}</span>
-                </Cell>
-                <Cell t={t} field="artist">
-                  <span className="cell__text">{t.proposed.artist}</span>
-                </Cell>
-                <Cell t={t} field="album" className="cell--album">
-                  <span className="cell__text">{t.proposed.album}</span>
-                </Cell>
-                <Cell t={t} field="genre" className="cell--genre">
-                  <span className="cell__text">{t.proposed.genre}</span>
-                </Cell>
-                <Cell t={t} field="bpm" className="cell--number">
-                  {t.proposed.bpm ? t.proposed.bpm.toFixed(t.proposed.bpm % 1 ? 2 : 0) : ""}
-                </Cell>
-                <Cell t={t} field="key">
-                  {t.proposed.key ? (
-                    <span className="key-chip" style={keyChipStyle(t.proposed.key)}>
-                      {keyLabel(t.proposed.key, notation)}
-                    </span>
-                  ) : (
-                    ""
-                  )}
-                </Cell>
-                <span className="cell cell--number">{formatDuration(t.info.duration)}</span>
-                <span className={t.convertTo || t.fixExtension ? "cell cell--format cell--changed" : "cell cell--format"} title={t.convertTo ? `Becomes ${t.convertTo}` : t.fixExtension ? `Really ${t.fixExtension.toUpperCase()}: renamed on apply` : undefined}>
-                  <span className="cell__text">{formatLabel(t)}</span>
-                  {(t.convertTo || t.fixExtension) && <Icon name="convert" small />}
-                </span>
+                {columns.map((c) => (
+                  <RowCell key={c.key} column={c.key} t={t} notation={notation} playing={playing ? (now.playing ? "playing" : "paused") : null} status={st} onFavorite={onFavorite} />
+                ))}
               </div>
             );
           })}
@@ -281,6 +315,78 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
       </div>
     </div>
   );
+}
+
+/** One cell of a row, by column. */
+function RowCell({ column, t, notation, playing, status, onFavorite }: { column: SortKey; t: TrackItem; notation: Settings["keyNotation"]; playing: "playing" | "paused" | null; status: { tone: Tone; label: string }; onFavorite?: (t: TrackItem) => void }) {
+  switch (column) {
+    case "status":
+      return (
+        <span className="cell cell--status">
+          {playing ? <Icon name={playing === "playing" ? "volume" : "pause"} small label={playing === "playing" ? "Playing" : "Paused"} /> : hasProblem(t) && !t.error ? <Icon name="alert" small label="Needs a look" /> : <StatusDot tone={status.tone} title={status.label} />}
+        </span>
+      );
+    case "title":
+      return (
+        <Cell t={t} field="title" className="cell--title">
+          <CoverArt art={t.proposedArt ?? t.currentArt} size="thumb" />
+          <span className="cell__text">{t.proposed.title || <span className="cell__placeholder">{t.fileName}</span>}</span>
+          {onFavorite && (
+            <button
+              type="button"
+              className={t.favorite ? "cell__fav cell__fav--on" : "cell__fav"}
+              aria-pressed={t.favorite}
+              aria-label={t.favorite ? "Favourite" : "Mark as Favourite"}
+              title={t.favorite ? "Favourite: five stars and in “Favourites” on the players. Click to remove." : "Mark as Favourite"}
+              onMouseDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={() => onFavorite(t)}
+            >
+              <Icon name={t.favorite ? "heartFill" : "heart"} small />
+            </button>
+          )}
+        </Cell>
+      );
+    case "artist":
+    case "album":
+    case "genre":
+      return (
+        <Cell t={t} field={column} className={column === "artist" ? undefined : `cell--${column}`}>
+          <span className="cell__text">{t.proposed[column]}</span>
+        </Cell>
+      );
+    case "bpm":
+      return (
+        <Cell t={t} field="bpm" className="cell--number">
+          {t.proposed.bpm ? t.proposed.bpm.toFixed(t.proposed.bpm % 1 ? 2 : 0) : ""}
+        </Cell>
+      );
+    case "key":
+      return (
+        <Cell t={t} field="key">
+          {t.proposed.key ? (
+            <span className="key-chip" style={keyChipStyle(t.proposed.key)}>
+              {keyLabel(t.proposed.key, notation)}
+            </span>
+          ) : (
+            ""
+          )}
+        </Cell>
+      );
+    case "energy":
+      return <span className="cell cell--number">{t.analysis?.energy || ""}</span>;
+    case "lufs":
+      return <span className="cell cell--number">{t.analysis?.lufs != null ? t.analysis.lufs.toFixed(1) : ""}</span>;
+    case "duration":
+      return <span className="cell cell--number">{formatDuration(t.info.duration)}</span>;
+    case "format":
+      return (
+        <span className={t.convertTo || t.fixExtension ? "cell cell--format cell--changed" : "cell cell--format"} title={t.convertTo ? `Becomes ${t.convertTo}` : t.fixExtension ? `Really ${t.fixExtension.toUpperCase()}: renamed on apply` : undefined}>
+          <span className="cell__text">{formatLabel(t)}</span>
+          {(t.convertTo || t.fixExtension) && <Icon name="convert" small />}
+        </span>
+      );
+  }
 }
 
 /** The key's Camelot number picks its colour, so keys that mix well look alike. */

@@ -27,9 +27,10 @@ audio.addEventListener("play", () => set({ playing: true, error: null }));
 audio.addEventListener("pause", () => set({ playing: false }));
 audio.addEventListener("ended", () => {
   set({ playing: false, time: 0 });
-  // Go on with the next track in the list, as Music does.
+  // Go on with the next track in the list, as Music does; in a set, from its first cue.
   const next = neighbour(1);
-  if (next) player.play(next);
+  if (next) setMode ? player.playFrom(next, firstCue(next)) : player.play(next);
+  else setMode = false;
 });
 audio.addEventListener("seeked", () => tickTime());
 
@@ -53,15 +54,26 @@ audio.addEventListener("pause", tickTime);
 
 // The list the track was played from, for Previous and Next.
 let queue: TrackItem[] = [];
+// Playing a set: each next track starts at its first cue, where a DJ would bring it in.
+let setMode = false;
+let setList: TrackItem[] = [];
+/** Where a track comes in: its first cue (hot or memory), else the start. */
+const firstCue = (t: TrackItem) => {
+  const ms = (t.cues ?? []).map((c) => c.ms).filter((m) => m > 0);
+  return ms.length ? Math.min(...ms) / 1000 : 0;
+};
 const neighbour = (d: number) => {
-  const i = queue.findIndex((t) => t.id === state.track?.id);
-  return i < 0 ? undefined : queue[i + d];
+  const list = setMode ? setList : queue;
+  const i = list.findIndex((t) => t.id === state.track?.id);
+  return i < 0 ? undefined : list[i + d];
 };
 audio.addEventListener("loadedmetadata", () => set({ duration: audio.duration || state.track?.info.duration || 0 }));
 audio.addEventListener("error", () => set({ playing: false, error: "This file won’t play here." }));
 
 export const player = {
   play(t: TrackItem) {
+    // Playing something outside the set ends it.
+    if (setMode && !setList.some((x) => x.id === t.id)) setMode = false;
     if (state.track?.id === t.id) {
       audio.paused ? audio.play().catch(() => {}) : audio.pause();
       return;
@@ -87,12 +99,19 @@ export const player = {
   setQueue(list: TrackItem[]) {
     queue = list;
   },
+  /** Plays a playlist in order, each track from its first cue. */
+  playSet(list: TrackItem[]) {
+    if (!list.length) return;
+    setList = list;
+    setMode = true;
+    player.playFrom(list[0], firstCue(list[0]));
+  },
   canStep: (d: number) => !!neighbour(d),
   /** Previous restarts the track first, unless it has only just begun. */
   step(d: number) {
     if (d < 0 && audio.currentTime > 3) return player.seek(0);
     const t = neighbour(d);
-    if (t) player.play(t);
+    if (t) setMode ? player.playFrom(t, firstCue(t)) : player.play(t);
   },
   /** The id of the loaded track, if any. */
   loadedId: () => state.track?.id ?? null,
@@ -145,6 +164,7 @@ export const player = {
   stopQuickCheck: () => quick.cancel(),
   stop() {
     quick.cancel();
+    setMode = false;
     audio.pause();
     audio.removeAttribute("src");
     set({ track: null, playing: false, time: 0, duration: 0 });

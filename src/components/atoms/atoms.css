@@ -64,6 +64,18 @@
 .button--plain:hover:not(:disabled) {
   color: var(--text);
 }
+/* An inline action in accent text, such as "Show" beside a count. */
+.button--link {
+  height: auto;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent, var(--accent-fallback));
+}
+.button--link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
 .button--danger {
   color: var(--red);
 }

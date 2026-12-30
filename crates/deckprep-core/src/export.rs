@@ -375,7 +375,8 @@ fn prepare(
         let a = t.analysis.as_ref().unwrap();
         let bpm = t.proposed.bpm.filter(|b| *b > 0.0).unwrap_or(a.bpm);
         let duration = if a.duration > 0.0 { a.duration } else { t.info.duration };
-        let waves = analyze::load_waves(&analyze::waves_cache_path(cache, &src)).or_else(|| {
+        // A cache from before the 3-band waveform counts as gone, so the CDJ-3000 gets it too.
+        let waves = analyze::load_waves(&analyze::waves_cache_path(cache, &src)).filter(|w| !w.bands.is_empty()).or_else(|| {
             // Cache gone (or the file was analysed elsewhere): decode again.
             analyze::analyze(&src, cache, opts.analysis).ok();
             analyze::load_waves(&analyze::waves_cache_path(cache, &src))
@@ -432,6 +433,9 @@ fn backup(dst_root: &Path, retire_one_library: bool) -> Result<Option<PathBuf>, 
     }
     Ok(Some(dir))
 }
+
+/// The name of the favourites playlist on the stick.
+pub const FAVORITES: &str = "Favourites";
 
 /// Exports `tracks` from the library at `src_root`. Updates the items in
 /// place (analysis results). `progress` is called as work goes.
@@ -561,7 +565,8 @@ pub fn export(
             key_id: keys.id(&key_name),
             artwork_id,
             color_id: old.map(|o| o.color_id).unwrap_or(0),
-            rating: old.map(|o| o.rating).unwrap_or(0),
+            // Five stars is a favourite; taking the favourite away takes the five stars too.
+            rating: if t.favorite { 5 } else { old.map(|o| o.rating).filter(|r| *r < 5).unwrap_or(0) },
             bpm_x100: (p.bpm * 100.0).round().max(0.0) as u32,
             duration_sec: p.duration.round().clamp(0.0, 65535.0) as u16,
             bitrate: if t.info.bitrate > 0 { t.info.bitrate } else if p.duration > 0.0 { (p.size as f64 * 8.0 / p.duration / 1000.0).round() as u32 } else { 0 },
@@ -636,8 +641,15 @@ pub fn export(
     for pl in playlists.iter().filter(|p| p.source != "folder" && p.source != "stick") {
         wanted.push((pl.name.clone(), pl.track_ids.iter().filter_map(|i| id_of.get(i).copied()).collect()));
     }
+    // Favourites, as a playlist both Pioneer and Engine DJ players list. Kept even when
+    // emptied, so taking the last favourite away empties it on the stick too.
+    let favorites: Vec<u32> = tracks.iter().filter(|t| t.favorite && !t.skip).filter_map(|t| id_of.get(&t.id).copied()).collect();
+    let had_favorites = nodes.iter().any(|n| !n.is_folder && n.parent_id == 0 && n.name == FAVORITES);
+    if !favorites.is_empty() || had_favorites {
+        wanted.push((FAVORITES.into(), favorites));
+    }
     for (name, ids) in wanted {
-        if ids.is_empty() {
+        if ids.is_empty() && name != FAVORITES {
             continue;
         }
         let existing = nodes.iter().find(|n| !n.is_folder && n.parent_id == 0 && n.name.eq_ignore_ascii_case(&name)).map(|n| n.id);
@@ -713,5 +725,61 @@ mod pattern_tests {
         assert_eq!(render_pattern("{bpm} {key} {artist} - {title} [{label}]", &t), "144 6A Genex - Figura");
         assert_eq!(render_pattern("{track} - {artist} - {title}", &t), "Genex - Figura");
         assert_eq!(render_pattern("{genre}/{artist}", &t), "/Genex");
+    }
+}
+
+#[cfg(test)]
+mod favorite_tests {
+    use super::*;
+
+    /// A short WAV with a kick every half second, so analysis has something to find.
+    fn write_wav(path: &Path) {
+        let spec = hound::WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(path, spec).unwrap();
+        for i in 0..44_100 * 20 {
+            let t = (i % 22_050) as f32 / 44_100.0;
+            let kick = (t * 60.0 * std::f32::consts::TAU).sin() * (-t * 30.0).exp();
+            let s = (kick * 20_000.0) as i16;
+            w.write_sample(s).unwrap();
+            w.write_sample(s).unwrap();
+        }
+        w.finalize().unwrap();
+    }
+
+    #[test]
+    fn favourites_reach_the_stick_and_come_back() {
+        let stick = std::env::temp_dir().join(format!("deckprep-fav-{}", std::process::id()));
+        let cache = stick.join("cache");
+        let _ = std::fs::remove_dir_all(&stick);
+        std::fs::create_dir_all(stick.join("House")).unwrap();
+        write_wav(&stick.join("House/Artist - One.wav"));
+        write_wav(&stick.join("House/Artist - Two.wav"));
+
+        let mut scan = scan::scan(&stick, &cache, &|_, _| {}).unwrap();
+        assert!(scan.tracks.iter().all(|t| !t.favorite));
+        let one = scan.tracks.iter_mut().find(|t| t.file_name.contains("One")).unwrap();
+        one.favorite = true;
+        assert!(one.has_changes());
+        export(&stick, &mut scan.tracks, &[], &Options::default(), &cache, &|_| {}).unwrap();
+
+        let pdb = scan::read_existing(&stick).unwrap();
+        let rated: Vec<(&str, u8)> = pdb.tracks.iter().map(|t| (t.file_path.as_str(), t.rating)).collect();
+        assert!(rated.iter().any(|(p, r)| p.contains("One") && *r == 5), "{rated:?}");
+        assert!(rated.iter().any(|(p, r)| p.contains("Two") && *r == 0), "{rated:?}");
+        let fav = pdb.nodes.iter().find(|n| n.name == FAVORITES).expect("a Favourites playlist");
+        let list = &pdb.entries.iter().find(|(id, _)| *id == fav.id).unwrap().1;
+        assert_eq!(list.len(), 1);
+
+        // Read back, then taken away again: the playlist empties, the stars go.
+        let mut again = scan::scan(&stick, &cache, &|_, _| {}).unwrap();
+        let one = again.tracks.iter_mut().find(|t| t.file_name.contains("One")).unwrap();
+        assert!(one.favorite && one.current_favorite);
+        one.favorite = false;
+        export(&stick, &mut again.tracks, &[], &Options::default(), &cache, &|_| {}).unwrap();
+        let pdb = scan::read_existing(&stick).unwrap();
+        assert!(pdb.tracks.iter().all(|t| t.rating == 0));
+        let fav = pdb.nodes.iter().find(|n| n.name == FAVORITES).unwrap();
+        assert!(pdb.entries.iter().find(|(id, _)| *id == fav.id).map_or(true, |(_, l)| l.is_empty()));
+        let _ = std::fs::remove_dir_all(&stick);
     }
 }

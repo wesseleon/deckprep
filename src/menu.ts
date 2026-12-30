@@ -58,7 +58,7 @@ export async function installMacMenu(a: MenuActions) {
     text: "File",
     items: [
       await item("Open Folder…", a.openFolder, "CmdOrCtrl+O"),
-      await item("Import Playlist…", a.importPlaylist, "CmdOrCtrl+I"),
+      await item("Import…", a.importPlaylist, "CmdOrCtrl+I"),
       await sep(),
       await item("Apply Changes…", a.apply, "CmdOrCtrl+S"),
       await sep(),

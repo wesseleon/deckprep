@@ -35,6 +35,8 @@ anthropic = { version = "0.5", features = ["schemars"] }
 schemars = "1.2.3"
 symphonia = { version = "0.6", features = ["all"] }
 rubato = "5.2"
+rustfft = "6.4"
+roxmltree = "0.21"
 flacenc = "0.5"
 hound = "3.5"
 mp3lame-encoder = "0.3"
