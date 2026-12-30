@@ -117,7 +117,8 @@ pub fn crate_tracks(state: State<AppState>, filter: SmartCrate) -> Vec<String> {
 pub fn make_playlist(state: State<AppState>, id: String, name: String, ids: Vec<String>) -> Playlist {
     let mut lib = state.library.lock().unwrap();
     let pl = Playlist { id: format!("gig:{id}"), name, source: "gig".into(), url: None, track_ids: ids, missing: vec![] };
-    lib.playlists.retain(|p| p.id != pl.id);
+    // Remade: replaces the earlier crate, and the copy of it a previous Apply put on the stick.
+    lib.playlists.retain(|p| p.id != pl.id && !(p.source == "stick" && p.name == pl.name));
     lib.playlists.push(pl.clone());
     pl
 }

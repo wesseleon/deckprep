@@ -182,6 +182,11 @@ pub struct Transition {
 
 /// How well two Camelot keys mix: 3 same, 2 a neighbour or the relative key, 1 an energy
 /// boost (+2) or minor/major of a neighbour, 0 a clash. The note says why.
+/// "+2.4%" or "−1.6%", with a real minus sign as the rest of the interface writes it.
+fn signed_pct(p: f64) -> String {
+    format!("{:+.1}%", p).replacen('-', "\u{2212}", 1)
+}
+
 pub fn key_match(a: &str, b: &str) -> (u8, String) {
     let parse = |k: &str| -> Option<(i32, bool)> {
         let minor = k.ends_with('A');
@@ -265,7 +270,7 @@ pub fn plan(a: &Profile, b: &Profile, a_key: &str, b_key: &str, style: Style, do
         let half = if ratio == 2.0 { " (it runs at half speed against A)" } else if ratio == 0.5 { " (it runs at double speed against A)" } else { "" };
         steps.push(Step {
             at: (a_start - 30.0).max(0.0),
-            action: format!("Set B's tempo to {:+.1}%", pitch),
+            action: format!("Set B's tempo to {}", signed_pct(pitch)),
             detail: format!("So B plays at {:.1} BPM, as A does{half}. Cue it at {}.", a.bpm, clock(b_start)),
         });
     } else {

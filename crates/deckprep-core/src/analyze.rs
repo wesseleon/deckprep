@@ -39,6 +39,23 @@ pub fn waves_cache_path(cache: &Path, file: &Path) -> PathBuf {
     cache.join("waves").join(format!("{}.bin", sha1_smol::Sha1::from(key).digest()))
 }
 
+/// What the analysis found, cached beside the waveforms, so a reopened stick (where the
+/// tracks are already Ready) still knows each track's grid, key and energy for mix points.
+pub fn load_analysis(cache: &Path, file: &Path) -> Option<Analysis> {
+    let b = std::fs::read(waves_cache_path(cache, file).with_extension("json")).ok()?;
+    serde_json::from_slice(&b).ok()
+}
+
+/// Caches `a` for `file` as it is now. Called again after Apply rewrites a file's tags,
+/// which changes its modification time and so the cache key.
+pub fn save_analysis(cache: &Path, file: &Path, a: &Analysis) {
+    let p = waves_cache_path(cache, file).with_extension("json");
+    if let (Some(dir), Ok(json)) = (p.parent(), serde_json::to_vec(a)) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(p, json);
+    }
+}
+
 fn save_waves(path: &Path, w: &Waves) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     let mut out = vec![];
@@ -107,7 +124,7 @@ pub fn analyze(path: &Path, cache: &Path, opts: Options) -> Result<Analysis, Str
     }
     let bpm = if a.bpm > 0.0 && opts.round_bpm { round_bpm(a.bpm) } else { (a.bpm * 100.0).round() / 100.0 };
     // A rounded tempo moves later beats; keep the first downbeat where it was.
-    Ok(Analysis {
+    let found = Analysis {
         bpm,
         grid_start: a.grid_start,
         key: a.key,
@@ -119,11 +136,29 @@ pub fn analyze(path: &Path, cache: &Path, opts: Options) -> Result<Analysis, Str
         peak_db: Some(q.peak_db),
         cutoff_hz: q.cutoff_hz,
         issues: q.issues,
-    })
+    };
+    save_analysis(cache, path, &found);
+    Ok(found)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn analysis_is_cached_per_file() {
+        let dir = std::env::temp_dir().join(format!("deckprep-analysis-{}", std::process::id()));
+        let (cache, file) = (dir.join("cache"), dir.join("a.flac"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"audio").unwrap();
+        let a = crate::model::Analysis { bpm: 124.0, key: "8A".into(), energy: 7, ..Default::default() };
+        assert!(super::load_analysis(&cache, &file).is_none());
+        super::save_analysis(&cache, &file, &a);
+        assert_eq!(super::load_analysis(&cache, &file), Some(a));
+        // A changed file is a new key: its old analysis is not used.
+        std::fs::write(&file, b"other audio").unwrap();
+        assert!(super::load_analysis(&cache, &file).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn rounding() {
         assert_eq!(super::round_bpm(123.98), 124.0);

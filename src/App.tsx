@@ -215,12 +215,16 @@ export default function App({ platform = "linux" }: { platform?: string }) {
 
   // ---- Sets, gigs and smart crates ----
   const [planner, setPlanner] = useState<Planner | null>(null);
+  // Sets, gigs and crates changed since the last Apply: something to write even when every track is ready.
+  const [planDirty, setPlanDirty] = useState(false);
   useEffect(() => {
+    setPlanDirty(false);
     if (!library?.root) return setPlanner(null);
     api.getPlanner().then(setPlanner, () => setPlanner({ sets: [], gigs: [], crates: [] }));
   }, [library?.root]);
   const savePlanner = (p: Planner) => {
     setPlanner(p);
+    setPlanDirty(true);
     api.savePlanner(p).catch((e) => toast("error", "Couldn’t save the plan", { detail: String(e) }));
   };
   const planSet = filter.kind === "set" ? planner?.sets.find((x) => x.id === filter.id) : undefined;
@@ -274,6 +278,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     if (!ids.length) return toast("info", "Nothing to put in the crate", { detail: "It has no tracks yet." });
     await api.makePlaylist(id, name, ids);
     setLibrary(await api.getLibrary());
+    setPlanDirty(true);
     toast("success", `Made the crate “${name}”`, { detail: `${n(ids.length, "track")}, in order. It goes onto the stick with Apply.` });
   };
   const makePlanCrate = (kind: PlanKind, id: string) => {
@@ -290,7 +295,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     }
   };
   /** Writes a crate for rekordbox, Traktor or Serato, where the person chooses. */
-  const exportCrate = (name: string, ids: string[]) => {
+  const exportCrate = (name: string, ids: string[], from?: Element) => {
     const safe = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || "Crate";
     const write = async (format: "rekordbox" | "traktor" | "serato") => {
       let path: string | null = null;
@@ -314,7 +319,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       { text: "rekordbox XML…", action: () => void write("rekordbox") },
       { text: "Traktor NML…", action: () => void write("traktor") },
       { text: "Serato Crate…", action: () => void write("serato") },
-    ]).catch(() => {});
+    ], from).catch(() => {});
   };
 
   // ---- Derived ----
@@ -512,8 +517,9 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       const report = await api.applyChanges();
       setLibrary(await api.getLibrary());
       setApplying({ running: false, report, error: null });
+      if (!report.errors.length) setPlanDirty(false);
       if (report.errors.length) toast("error", `Done, with ${n(report.errors.length, "problem")}`, { detail: "See the list in the Apply window." });
-      else toast("success", "The stick is ready", { detail: `${n(report.tracks, "track")} prepared. Eject it before you pull it out.` });
+      else toast("success", "The stick is ready", { detail: `${report.tracks ? `${n(report.tracks, "track")} prepared` : "Sets, gigs and crates saved"}. Eject it before you pull it out.` });
     } catch (e) {
       setApplying({ running: false, report: null, error: String(e) });
     } finally {
@@ -687,11 +693,11 @@ export default function App({ platform = "linux" }: { platform?: string }) {
         view,
         group,
         query,
-        applyTitle: applyCountNow > 0 ? `Apply ${applyCountNow}` : "Up to Date",
-        applyEnabled: canAct && applyCountNow > 0,
+        applyTitle: applyCountNow > 0 ? `Apply ${applyCountNow}` : planDirty ? "Apply" : "Up to Date",
+        applyEnabled: canAct && (applyCountNow > 0 || planDirty),
       })
       .catch(() => {});
-  }, [native, library, scope.length, scopeLabel, busy, view, group, query, applyCountNow, title, subtitle, status, filter, sidebarEdge]);
+  }, [native, library, scope.length, scopeLabel, busy, view, group, query, applyCountNow, planDirty, title, subtitle, status, filter, sidebarEdge]);
   // Stop playing when the stick closes.
   useEffect(() => {
     if (!library) player.stop();
@@ -753,6 +759,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
               busy={busyLabel}
               scope={scopeLabel}
               applyCount={applyCount}
+              planDirty={planDirty}
               canAct={scope.length > 0}
               onAnalyze={analyze}
               onLookup={lookup}
@@ -815,7 +822,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                         count={crateIds.length}
                         onChange={(c) => savePlanner({ ...planner, crates: planner.crates.map((x) => (x.id === c.id ? c : x)) })}
                         onMakeCrate={() => makeCrate(planCrate.id, planCrate.name, crateIds)}
-                        onExport={() => exportCrate(planCrate.name, crateIds)}
+                        onExport={(from) => exportCrate(planCrate.name, crateIds, from)}
                       />
                       {table}
                     </div>
@@ -889,6 +896,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       {applying && library && s && (
         <ApplyDialog
           library={library}
+          planner={planner}
           settings={s}
           platform={platform}
           progress={progress}

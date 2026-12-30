@@ -107,9 +107,10 @@ impl Rng {
 }
 
 /// About 80 seconds: 8 bars intro, 16 bars full, 8 bars breakdown, 16 bars full, 8 bars outro.
-fn render(s: &Song) -> (Vec<f32>, Vec<f32>) {
+/// `stretch` makes every section that many times longer, for club-length tracks.
+fn render(s: &Song, stretch: usize) -> (Vec<f32>, Vec<f32>) {
     let beat = 60.0 / s.bpm;
-    let bars = 56usize;
+    let bars = 56 * stretch;
     let n = (bars as f32 * 4.0 * beat * RATE as f32) as usize;
     let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
     let mut rng = Rng(0x9E37_79B9 ^ (s.bpm as u32 * 7919 + s.root as u32));
@@ -119,7 +120,7 @@ fn render(s: &Song) -> (Vec<f32>, Vec<f32>) {
     for i in 0..n {
         let t = i as f32 / RATE as f32;
         let b = t / beat;
-        let bar = (b / 4.0) as usize;
+        let bar = (b / 4.0) as usize / stretch;
         let section_full = (8..24).contains(&bar) || (32..48).contains(&bar);
         let breakdown = (24..32).contains(&bar);
         let in_beat = b.fract() * beat;
@@ -261,10 +262,12 @@ fn cover(s: &Song) -> Vec<u8> {
 fn main() -> Result<(), String> {
     let root = std::env::args().nth(1).ok_or("Give a folder to make the demo library in.")?;
     let root = Path::new(&root);
+    // `--long` makes tracks about four minutes long, so a set planned from them fills more than one chapter.
+    let stretch = if std::env::args().any(|a| a == "--long") { 3 } else { 1 };
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let tmp = root.join(".demo-tmp.wav");
     for s in songs() {
-        let (l, r) = render(&s);
+        let (l, r) = render(&s, stretch);
         let spec = hound::WavSpec { channels: 2, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut w = hound::WavWriter::create(&tmp, spec).map_err(|e| e.to_string())?;
         for (a, b) in l.iter().zip(&r) {

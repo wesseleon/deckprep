@@ -1,9 +1,10 @@
-import { needOf, type LibraryView, type Progress, type Report, type Settings } from "../../api";
+import { needOf, type LibraryView, type Planner, type Progress, type Report, type Settings } from "../../api";
 import { Button, ProgressBar } from "../atoms";
 import { Dialog } from "../molecules";
 
 interface Props {
   library: LibraryView;
+  planner?: Planner | null;
   settings: Settings;
   progress: Progress | null;
   report: Report | null;
@@ -22,7 +23,7 @@ const STAGE: Record<string, string> = {
   "export-done": "Done",
 };
 
-export function ApplyDialog({ library, settings, progress, report, error, running, onApply, onClose, onReveal, platform }: Props) {
+export function ApplyDialog({ library, planner, settings, progress, report, error, running, onApply, onClose, onReveal, platform }: Props) {
   const live = library.tracks.filter((t) => !t.skip);
   const process = live.filter((t) => needOf(t) === "process").length;
   const pending = live.filter((t) => needOf(t) === "pending").length;
@@ -30,6 +31,11 @@ export function ApplyDialog({ library, settings, progress, report, error, runnin
   const conversions = live.filter((t) => t.convertTo).length;
   const renames = live.filter((t) => t.fixExtension && !t.convertTo).length;
   const skipped = library.tracks.length - live.length;
+  // Made here (imports, gig crates) or smart crates: written to the stick as playlists.
+  const madeHere = library.playlists.filter((p) => p.source !== "folder" && p.source !== "stick");
+  const crates = (planner?.crates ?? []).filter((c) => !library.playlists.some((p) => p.name === c.name));
+  const playlists = madeHere.length + crates.length;
+  const plans = (planner?.sets.length ?? 0) + (planner?.gigs.length ?? 0) + (planner?.crates.length ?? 0);
   const inPlace = !settings.destination;
   const where = settings.destination ?? library.root ?? "";
 
@@ -97,6 +103,8 @@ export function ApplyDialog({ library, settings, progress, report, error, runnin
         {covers > 0 && <li>{covers} new covers</li>}
         {conversions > 0 && <li>{conversions} files converted to {settings.output.format.toUpperCase()}</li>}
         {renames > 0 && <li>{renames} files renamed to match what they really are</li>}
+        {playlists > 0 && <li>{playlists === 1 ? "1 playlist" : `${playlists} playlists`}, from your crates and imports</li>}
+        {plans > 0 && <li>Your sets, gigs and smart crates are saved on the stick, so they travel with it</li>}
         {skipped > 0 && <li>{skipped} left out</li>}
       </ul>
       {inPlace && conversions > 0 && <p className="notice notice--orange">Converted files replace the originals on the stick. Keep a copy if you need the originals.</p>}

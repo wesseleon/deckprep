@@ -88,7 +88,7 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
                 proposed: Default::default(),
                 current_art: None,
                 proposed_art: None,
-                analysis: None,
+                analysis: crate::analyze::load_analysis(cache, file),
                 candidates: vec![],
                 pdb_id: None,
                 fix_extension: None,

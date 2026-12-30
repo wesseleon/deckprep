@@ -12,7 +12,7 @@ use deckprep_core::{ai, analyze, artwork, export, metadata, scan};
 use rayon::prelude::*;
 use serde::Serialize;
 use settings::Settings;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -615,6 +615,11 @@ async fn open_library(app: AppHandle, path: String) -> Result<LibraryView, Strin
     let scan = tauri::async_runtime::spawn_blocking(move || scan::scan(&root, &cache, &|d, t| progress(&app2, "scan", d, t, "")))
         .await
         .map_err(|e| e.to_string())??;
+    // The player streams files through the asset protocol, whose fixed scope covers the home folder and
+    // mounted drives; a library opened anywhere else (another disk's folder, /srv/music) is allowed too.
+    if let Err(e) = app.asset_protocol_scope().allow_directory(&scan.root, true) {
+        eprintln!("asset scope: {e}");
+    }
     let state = app.state::<AppState>();
     {
         let mut s = state.settings.lock().unwrap();
@@ -1092,8 +1097,10 @@ async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
         (lib.root.clone().ok_or("Open a stick or folder first")?, lib.tracks.clone(), lib.playlists.clone(), lib.planner.clone())
     };
     // Smart crates go onto the stick as playlists of the tracks they hold now.
+    // The copy an earlier Apply wrote is replaced, so the stick follows the crate's rules.
     for c in &planner.crates {
         let ids = plan::crate_ids(c, &tracks);
+        playlists.retain(|p| !(p.source == "stick" && p.name == c.name));
         if !ids.is_empty() && !playlists.iter().any(|p| p.name == c.name) {
             playlists.push(Playlist { id: format!("smart:{}", c.id), name: c.name.clone(), source: "smart".into(), url: None, track_ids: ids, missing: vec![] });
         }
@@ -1102,7 +1109,14 @@ async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
     let app2 = app.clone();
     let root2 = root.clone();
     let report = tauri::async_runtime::spawn_blocking(move || {
-        export::export(&root2, &mut tracks, &playlists, &opts, &cache, &|p| progress(&app2, &format!("export-{}", p.stage), p.done, p.total, &p.current))
+        let report = export::export(&root2, &mut tracks, &playlists, &opts, &cache, &|p| progress(&app2, &format!("export-{}", p.stage), p.done, p.total, &p.current))?;
+        // Writing tags changes a file's modification time, the analysis cache's key: cache it again.
+        for t in &tracks {
+            if let Some(a) = &t.analysis {
+                deckprep_core::analyze::save_analysis(&cache, Path::new(&t.path), a);
+            }
+        }
+        Ok::<_, String>(report)
     })
     .await
     .map_err(|e| e.to_string())??;

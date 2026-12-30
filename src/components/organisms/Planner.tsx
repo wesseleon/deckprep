@@ -126,7 +126,7 @@ interface SetProps {
   onSelect: (ids: Set<string>) => void;
   onChange: (s: DjSet) => void;
   onMakeCrate: (s: DjSet) => void;
-  onExport: (name: string, ids: string[]) => void;
+  onExport: (name: string, ids: string[], from?: Element) => void;
 }
 
 export function SetView({ set, library, notation, start, selected, onSelect, onChange, onMakeCrate, onExport }: SetProps) {
@@ -150,7 +150,7 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
       setPlanning(false);
     }
   };
-  const addChapter = () =>
+  const addChapter = (e: { currentTarget: Element }) =>
     popupMenu(
       CHAPTERS.map((c) => ({
         text: c.name,
@@ -160,6 +160,7 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
           setChapterIdx(set.chapters.length);
         },
       })),
+      e.currentTarget,
     ).catch(() => {});
   const setChapter = (i: number, c: Partial<Chapter>) => update(set.chapters.map((x, j) => (j === i ? { ...x, ...c } : x)));
   const moveTrack = (id: string, d: number) => {
@@ -239,12 +240,12 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
             <Button
               icon="share"
               disabled={empty}
-              onClick={() =>
+              onClick={(e) =>
                 popupMenu([
                   { text: "Make Crate on the Stick", action: () => onMakeCrate(set) },
                   "-",
                   { text: "Export for Another DJ App…", action: () => onExport(set.name, ids) },
-                ]).catch(() => {})
+                ], e.currentTarget).catch(() => {})
               }
               aria-label="Make a crate"
               title="Make a crate of this set"
@@ -317,7 +318,7 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
           <div className="planner__empty">
             <Icon name="set" />
             <p>Choose the chapters of your night, then Plan Tracks picks them from this library by energy, tempo and key, to the minute.</p>
-            <p className="planner__empty-note">Tracks need analyzing first: their tempo, key and energy guide the plan.</p>
+            {!library.tracks.some((t) => t.analysis) && <p className="planner__empty-note">Analyze the tracks first: their tempo, key and energy guide the plan.</p>}
           </div>
         ) : (
           set.chapters.map((c, ci) => {
@@ -426,7 +427,7 @@ interface GigProps {
   onOpenSet: (id: string) => void;
   onNewSet: () => void;
   onMakeCrate: (g: Gig) => void;
-  onExport: (name: string, ids: string[]) => void;
+  onExport: (name: string, ids: string[], from?: Element) => void;
 }
 
 /** Slots off by at most this much count as filled. */
@@ -467,7 +468,7 @@ export function GigView({ gig, planner, library, onChange, onOpenSet, onNewSet, 
             <Button variant="primary" disabled={!ids.length} onClick={() => onMakeCrate(gig)} title="A playlist of every track of this gig, in order, written to the stick with Apply">
               Make Gig Crate
             </Button>
-            <Button icon="share" disabled={!ids.length} onClick={() => onExport(gig.name, ids)} aria-label="Export for another DJ app" title="Export for Another DJ App…" />
+            <Button icon="share" disabled={!ids.length} onClick={(e) => onExport(gig.name, ids, e.currentTarget)} aria-label="Export for another DJ app" title="Export for Another DJ App…" />
           </div>
         </header>
 
@@ -533,7 +534,7 @@ const KEYS = Array.from({ length: 12 }, (_, i) => [`${i + 1}A`, `${i + 1}B`]).fl
 const ANY = "";
 
 /** The rules of a smart crate, above the tracks that match them, as Finder shows a smart folder's. */
-export function CrateRules({ crate, library, notation, count, onChange, onMakeCrate, onExport }: { crate: SmartCrate; library: LibraryView; notation: Notation; count: number; onChange: (c: SmartCrate) => void; onMakeCrate: () => void; onExport: () => void }) {
+export function CrateRules({ crate, library, notation, count, onChange, onMakeCrate, onExport }: { crate: SmartCrate; library: LibraryView; notation: Notation; count: number; onChange: (c: SmartCrate) => void; onMakeCrate: () => void; onExport: (from?: Element) => void }) {
   const genres = useMemo(() => [...new Set(library.tracks.map((t) => t.proposed.genre.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [library.tracks]);
   const num = (v: string) => Math.max(0, Number(v) || 0);
   const energies: Option<string>[] = [{ value: "0", label: "Any" }, ...Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))];
@@ -545,12 +546,12 @@ export function CrateRules({ crate, library, notation, count, onChange, onMakeCr
         <Button disabled={!count} onClick={onMakeCrate} title="Smart crates go onto the stick as playlists with Apply. This makes a fixed copy as it is now.">
           Make Crate
         </Button>
-        <Button icon="share" disabled={!count} onClick={onExport} aria-label="Export for another DJ app" title="Export for Another DJ App…" />
+        <Button icon="share" disabled={!count} onClick={(e) => onExport(e.currentTarget)} aria-label="Export for another DJ app" title="Export for Another DJ App…" />
       </header>
       <div className="crate__rules">
         <div className="crate__rule">
           <span>Genre</span>
-          <Popup className="popup--leading" label="Genre" value={crate.genres[0] ?? ANY} options={[{ value: ANY, label: "Any Genre" }, ...genres.map((g) => ({ value: g, label: g }))]} onChange={(g) => onChange({ ...crate, genres: g ? [g] : [] })} />
+          <Popup className="popup--leading" label="Genre" value={crate.genres[0] ?? ANY} options={[{ value: ANY, label: "Any Genre" }, ...[...new Set([...genres, ...crate.genres.slice(0, 1)])].map((g) => ({ value: g, label: g }))]} onChange={(g) => onChange({ ...crate, genres: g ? [g] : [] })} />
         </div>
         <div className="crate__rule">
           <span>Tempo</span>

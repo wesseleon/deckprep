@@ -30,8 +30,11 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
 - **Play a set.** Right-click a playlist and choose *Play Set*: its tracks play in order, each from its first cue.
 - **Mix points.** Between every two tracks of a set, Deckprep finds where B comes in, where the bass swaps and where A leaves, on 8-, 16- and 32-bar phrases from the beat grid and each track's bass and energy. Choose *Blend* (32 bars), *Rolling* (16 bars with a bass swap) or *Drop Swap* (a cut on the phrase); it suggests one from the keys and tempos. Drum & bass goes drop to drop, with a double drop if you like, and half or double time is matched (87 into 174).
 - **DJ Tutor.** Open a handover in a set for the moves, step by step: "Set B's tempo to −1.6%", "Start B at 1:22", "Swap the bass at 1:30", "A is out at 1:38". *Play Mix* plays both decks with the fader and bass EQ moves, on repeat if you like, so you hear the transition before you try it.
+  ![The DJ Tutor: a rolling mix with both decks' faders and bass, the steps and Play Mix](docs/screenshots/tutor.png)
 - **Sets in chapters.** Build a night of up to 8 hours from chapters (Warm-Up, Opening, Build, Peak Time, After the Peak, Closing, Sunrise, Back to Back), each with its own energy curve. *Plan Tracks* fills them from the library by energy, tempo and key, timed to the minute with the real track lengths and mix points. A chart shows the planned energy against the tracks.
+  ![A set of three chapters with the planned energy against the tracks, timed to the minute](docs/screenshots/set.png)
 - **Gigs.** A gig has a venue, date, start time and slot length, and the sets you'll play there. Deckprep says whether they fill the slot ("12 min short of the 2 h slot") and gives every track its clock time. *Make Gig Crate* puts all of it in one playlist on the stick, or exports it for rekordbox (XML), Traktor (NML) or Serato (a crate).
+  ![A gig: venue, date and slot, and whether its sets fill it](docs/screenshots/gig.png)
 - **Smart crates.** Saved rules (genre, tempo, energy, key and the keys that mix with it, year, date added, favourites) that update as the library changes, like a smart folder. They go onto the stick as playlists with Apply. Sets, gigs and smart crates are saved in `PIONEER/DECKPREP/planner.json` on the stick, so they travel with it.
 - **Details and covers.** Matches come from Deezer and Apple Music (no account needed). Spotify and SoundCloud playlists, or a pasted tracklist, can be imported to match your files to the right releases.
 - **One file format.** Optionally converts everything to FLAC, AIFF, WAV or MP3 at a bit depth and sample rate you choose. MP3 and AAC files are left alone unless you ask, since converting them only makes them bigger.
@@ -73,7 +76,7 @@ For *Fix Names* you choose where the AI runs, in Settings → AI:
 7. **Apply.** Press **Apply** and check the summary. Deckprep writes the tags, covers, analysis and playlists, and keeps a backup of the old library.
 8. **Play.** Eject the stick and put it in the player. Your tracks show with waveforms, BPM, key and covers, and favourites are in *Favourites*.
 
-The screenshots use a demo library of made-up tracks. To make it yourself: `cargo run --release -p deckprep-core --example demo_library -- ~/Music/Deckprep\ Demo`.
+The screenshots use a demo library of made-up tracks. To make it yourself: `cargo run --release -p deckprep-core --example demo_library -- ~/Music/Deckprep\ Demo`. Add `--long` for four-to-six-minute tracks, as in the set and gig screenshots.
 
 ## Install
 

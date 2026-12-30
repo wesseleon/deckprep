@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode, type CSSProperties } from "react";
+import { useMemo, useState, type ReactNode, type CSSProperties, type MouseEvent } from "react";
 import type { LibraryView, Planner, Volume } from "../../api";
 import { folderTree, type Filter, type FolderNode } from "../../filters";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -141,7 +141,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
   // A smart crate is also a playlist on the stick once applied: list it once, as the crate.
   const crateNames = new Set(planner?.crates.map((c) => c.name) ?? []);
   const playlists = library?.playlists.filter((p) => !(p.source === "stick" && crateNames.has(p.name))) ?? [];
-  const newMenu = (entries: MenuEntry[]) => () => void popupMenu(entries).catch(() => {});
+  const newMenu = (entries: MenuEntry[]) => (e: MouseEvent) => void popupMenu(entries, e.currentTarget).catch(() => {});
   return (
     <nav className="sidebar" aria-label="Library">
       <div className="sidebar__drag" data-tauri-drag-region />

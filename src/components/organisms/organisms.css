@@ -3144,8 +3144,10 @@ button.pathbar__item:hover {
 }
 .crate__check {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--space-3);
+  white-space: nowrap;
 }
 .crate__check:has(:disabled) {
   color: var(--text-tertiary);

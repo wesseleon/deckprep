@@ -13,6 +13,8 @@ interface Props {
   busy: string | null;
   scope: string;
   applyCount: number;
+  /** Sets, gigs or crates to write even when no track needs it. */
+  planDirty?: boolean;
   canAct: boolean;
   view: ViewMode;
   onView: (v: ViewMode) => void;
@@ -60,8 +62,8 @@ export function Toolbar(p: Props) {
           </div>
           <SearchField value={p.query} onChange={p.onQuery} placeholder="Search tracks" />
           <Button icon="gear" variant="plain" onClick={p.onSettings} title="Settings" aria-label="Settings" />
-          <Button variant="primary" onClick={p.onApply} disabled={!p.canAct || p.applyCount === 0 || !!p.busy}>
-            {p.applyCount > 0 ? <>Apply <span key={p.applyCount} className="toolbar__count">{p.applyCount}</span></> : "Up to Date"}
+          <Button variant="primary" onClick={p.onApply} disabled={!p.canAct || (p.applyCount === 0 && !p.planDirty) || !!p.busy}>
+            {p.applyCount > 0 ? <>Apply <span key={p.applyCount} className="toolbar__count">{p.applyCount}</span></> : p.planDirty ? "Apply" : "Up to Date"}
           </Button>
         </div>
       )}
