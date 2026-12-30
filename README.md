@@ -22,7 +22,7 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
 - **Analysis.** BPM, beat grid, key, energy (1–10) and loudness are worked out on your computer. Waveforms are written in the formats the players show: preview, scrolling, colour, and the CDJ-3000's 3-band waveform (bass, mids and highs). The inspector shows the 3-band waveform with the hot cues; click it to play from there.
 - **Loudness meter.** Each track's loudness (LUFS) and peak, set against the rest of the stick, with a hint such as "3 dB louder than most of this stick: turn the gain down a little".
 - **Quality check.** Finds "lossless" files made from MP3s (the highs stop at about 16 kHz), low-bitrate files, clipping, mono or a silent channel, long silence at the start or end, and sample rates older players can't play. Each gets a plain reason in the inspector and under *Quality Check* in the sidebar.
-  ![The quality check on a "lossless" file made from an MP3](docs/screenshots/quality.png)
+  ![The quality check on a "lossless" file made from an MP3](docs/screenshots/quality-check.png)
 - **Favourites.** Click the heart on a track. On the stick it gets five stars and goes into a *Favourites* playlist, so you find it on Pioneer and Engine DJ players. Favourites are read back from the stick next time.
 - **Stats.** Genres, a Camelot key wheel, BPM and energy spread, loudness, formats, sample rates and eras for the stick or folder, plus a library health score with one-click fixes.
 - **Clean up names.** Evens out genre spellings ("deep-house", "Deep House ") and artist names ("KINGS OF TOMORROW", "ft." and "feat."). Changes show up for review like any other.
