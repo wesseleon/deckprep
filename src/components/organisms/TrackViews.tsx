@@ -194,7 +194,7 @@ export function PlayerBar({ queue }: { queue: TrackItem[] }) {
 }
 
 /** Finder's path bar: where the selected track lives, from the stick down. Double-click a folder to show it. */
-export function PathBar({ root, path, onFolder }: { root: string; path: string; onFolder: (folder: string) => void }) {
+export function PathBar({ root, path, onFolder, onCopy }: { root: string; path: string; onFolder: (folder: string) => void; onCopy?: () => void }) {
   const parts = path.split("/").filter(Boolean);
   const file = parts.length && /\.[a-z0-9]{2,5}$/i.test(parts[parts.length - 1]) ? parts.pop() : undefined;
   return (
@@ -215,10 +215,10 @@ export function PathBar({ root, path, onFolder }: { root: string; path: string; 
       {file && (
         <span className="pathbar__step">
           <Icon name="chevron" small />
-          <span className="pathbar__item">
+          <button type="button" className="pathbar__item pathbar__item--file" onClick={onCopy} title="Click to copy the file’s path">
             <Icon name="music" small />
             {file}
-          </span>
+          </button>
         </span>
       )}
     </nav>

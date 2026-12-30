@@ -45,6 +45,50 @@
   align-items: center;
   justify-content: space-between;
 }
+/* Section headings collapse their section, as in Finder: the chevron shows when the pointer is on it. */
+.sidebar__heading--toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  border: none;
+  background: none;
+  text-align: start;
+  cursor: default;
+}
+.sidebar__heading--toggle h2 {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+.sidebar__heading-chevron {
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: rotate(90deg);
+  transition: opacity var(--duration-fast) var(--ease), transform var(--duration) var(--ease);
+}
+.sidebar__heading-row:hover .sidebar__heading-chevron,
+.sidebar__heading--toggle:focus-visible .sidebar__heading-chevron,
+.sidebar__section--collapsed .sidebar__heading-chevron {
+  opacity: 1;
+}
+.sidebar__section--collapsed .sidebar__heading-chevron {
+  transform: none;
+}
+.sidebar__section-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--duration-slow) var(--ease-out), opacity var(--duration) var(--ease);
+}
+.sidebar__section-body > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.sidebar__section--collapsed .sidebar__section-body {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
 .sidebar__heading-row .button {
   margin-top: var(--space-4);
   height: var(--control-height);
@@ -1601,6 +1645,9 @@
   background: transparent;
   color: inherit;
   font: inherit;
+}
+button.pathbar__item--file {
+  cursor: copy;
 }
 button.pathbar__item:hover {
   background: var(--bg-subtle);

@@ -555,6 +555,10 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                   root={library.name}
                   path={selectedTracks.length === 1 ? `${folderOf(selectedTracks[0])}/${selectedTracks[0].fileName}` : filter.kind === "folder" ? filter.path : ""}
                   onFolder={(path) => setFilter({ kind: "folder", path })}
+                  onCopy={() => {
+                    const t = selectedTracks[0];
+                    if (t) navigator.clipboard.writeText(t.path).then(() => toast("success", "Path copied", { detail: t.path }), (e) => toast("error", "Couldn’t copy the path", { detail: String(e) }));
+                  }}
                 />
               )}
               </div>

@@ -88,6 +88,39 @@ function FolderItem({ node, depth, filter, onFilter, open, toggle, root }: { nod
 
 const SOURCE_ICON: Record<string, IconName> = { spotify: "spotify", soundcloud: "cloud", deezer: "list", stick: "list", folder: "folder" };
 
+const COLLAPSED_KEY = "sidebar-collapsed";
+
+function useCollapsed() {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]")));
+  const flip = (name: string) =>
+    setCollapsed((c) => {
+      const n = new Set(c);
+      n.has(name) ? n.delete(name) : n.add(name);
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...n]));
+      return n;
+    });
+  return [collapsed, flip] as const;
+}
+
+function Section({ title, collapsed, onToggle, action, children }: { title: string; collapsed: boolean; onToggle: () => void; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={collapsed ? "sidebar__section sidebar__section--collapsed" : "sidebar__section"}>
+      <div className="sidebar__heading-row">
+        <button type="button" className="sidebar__heading sidebar__heading--toggle" onClick={onToggle} aria-expanded={!collapsed} title={collapsed ? `Show ${title}` : `Hide ${title}`}>
+          <h2>{title}</h2>
+          <span className="sidebar__heading-chevron" aria-hidden>
+            <Icon name="chevron" small />
+          </span>
+        </button>
+        {action}
+      </div>
+      <div className="sidebar__section-body" inert={collapsed}>
+        <div>{children}</div>
+      </div>
+    </section>
+  );
+}
+
 export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, onOpenFolder, onImport, onRemovePlaylist }: Props) {
   const folders = useMemo(() => (library ? folderTree(library.tracks) : []), [library]);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -96,22 +129,25 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
     n.has(p) ? n.delete(p) : n.add(p);
     return n;
   });
+  const [collapsed, flip] = useCollapsed();
+  const sec = (title: string) => ({ title, collapsed: collapsed.has(title), onToggle: () => flip(title) });
   const is = (k: Filter["kind"], id?: string) => filter.kind === k && (k !== "playlist" || (filter.kind === "playlist" && filter.id === id));
   return (
     <nav className="sidebar" aria-label="Library">
       <div className="sidebar__drag" data-tauri-drag-region />
       <div className="sidebar__scroll">
-        <h2 className="sidebar__heading">Devices</h2>
+        <Section {...sec("Devices")}>
         <ul className="sidebar__list">
           {volumes.map((v) => (
             <Item key={v.path} icon="drive" label={v.name} active={library?.root === v.path} onClick={() => onOpen(v.path)} tone={v.hasExport ? "accent" : undefined} menu={[{ text: "Open", action: () => onOpen(v.path) }, "-", reveal(v.path)]} />
           ))}
           <Item icon="folder" label="Open Folder…" onClick={onOpenFolder} />
         </ul>
+        </Section>
 
         {library && (
           <>
-            <h2 className="sidebar__heading">Tracks</h2>
+            <Section {...sec("Tracks")}>
             <ul className="sidebar__list">
               <Item icon="music" label="All Tracks" count={counts.all} active={is("all")} onClick={() => onFilter({ kind: "all" })} />
               <Item icon="wave" label="Needs Processing" count={counts.process} active={is("process")} onClick={() => onFilter({ kind: "process" })} tone="blue" />
@@ -120,22 +156,21 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
               <Item icon="alert" label="Needs a Look" count={counts.problems} active={is("problems")} onClick={() => onFilter({ kind: "problems" })} tone="red" />
               <Item icon="duplicate" label="Duplicates" count={counts.duplicates} active={is("duplicates")} onClick={() => onFilter({ kind: "duplicates" })} />
             </ul>
+            </Section>
 
             {folders.length > 0 && (
               <>
-                <h2 className="sidebar__heading">Folders</h2>
+                <Section {...sec("Folders")}>
                 <ul className="sidebar__list">
                   {folders.map((f) => (
                     <FolderItem key={f.path} node={f} depth={0} filter={filter} onFilter={onFilter} open={open} toggle={toggle} root={library.root} />
                   ))}
                 </ul>
+                </Section>
               </>
             )}
 
-            <div className="sidebar__heading-row">
-              <h2 className="sidebar__heading">Playlists</h2>
-              <Button variant="plain" icon="plus" onClick={onImport} title="Import a playlist from Spotify, Deezer or SoundCloud" aria-label="Import playlist" />
-            </div>
+            <Section {...sec("Playlists")} action={<Button variant="plain" icon="plus" onClick={onImport} title="Import a playlist from Spotify, Deezer or SoundCloud" aria-label="Import playlist" />}>
             <ul className="sidebar__list">
               {library.playlists.map((p) => (
                 <Item
@@ -170,6 +205,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
               ))}
               {library.playlists.length === 0 && <li className="sidebar__empty">Import from Spotify, Deezer or SoundCloud to match covers and details.</li>}
             </ul>
+            </Section>
           </>
         )}
       </div>
