@@ -97,7 +97,20 @@
   --stats-bar-value: 32px;
   --stats-chart-height: 120px;
   --stats-score: 56px;
-  --stats-score-ring: 6px;
+  /* The score gauge: a thin ring with round ends over a faint track of its own colour,
+     as Apple's circular capacity gauges and Activity rings draw it. Width in viewBox units (36). */
+  --stats-score-stroke: 3.5;
+  --stats-score-track: 22%;
+  --stats-score-good: var(--green);
+  --stats-score-fair: var(--orange);
+  --stats-score-poor: var(--red);
+  --font-numeric: inherit;
+  /* Chart hover: the item under the pointer stays, the rest fade; a tooltip follows the pointer. */
+  --chart-dim: 0.35;
+  --chart-tip-offset: 14px;
+  --chart-tip-width: 240px;
+  --chart-tip-bg: var(--bg-elevated);
+  --chart-tip-shadow: var(--shadow-dialog);
   --stats-wheel: 200px;
   --stats-row-action: 48px;
   /* Rows of the health list: list rows, not settings cards, so Windows gets its list height. */
@@ -294,6 +307,13 @@
 
 /* ---------- macOS: AppKit metrics, SF Pro, vibrant sidebar ---------- */
 [data-platform="macos"] {
+  /* System green, orange and red, and SF Pro Rounded for gauge values. */
+  --stats-score-good: #34c759;
+  --stats-score-fair: #ff9500;
+  --stats-score-poor: #ff3b30;
+  --font-numeric: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif;
+  --chart-tip-bg: var(--sheet-bg);
+  --chart-tip-shadow: var(--sheet-shadow);
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --text-md: 13px;
   --radius: 6px;
