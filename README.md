@@ -134,7 +134,7 @@ Run the tests with `cargo test --workspace`.
    ```
 
 2. Put the public key in `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`. Forks: replace `wesseleon` in the updater endpoint and in `src/config.ts` with your own GitHub user or organisation.
-3. Add the repository secrets `TAURI_SIGNING_PRIVATE_KEY` (the key file's contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+3. Add the repository secrets `TAURI_SIGNING_PRIVATE_KEY` (the key file's contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without them a release still publishes the downloads, only without the signed update files, so installed apps don't update themselves to that release.
 4. Raise the version in `src-tauri/tauri.conf.json` and `package.json`, then push a tag such as `v0.2.0`. The Release workflow builds every platform and publishes the release with `latest.json`, so the download buttons above and installed apps get it straight away. Files are named without the version (`Deckprep_macOS.dmg`, `Deckprep_Windows-setup.exe`, `Deckprep_Linux.AppImage`), which keeps the buttons pointing at the newest release.
 
 ## Credits and licences

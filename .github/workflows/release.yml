@@ -2,8 +2,10 @@
 # when a version tag is pushed, and publishes them with latest.json so the
 # app's built-in updater finds them.
 #
-# Needs two repository secrets (see README → Releasing):
+# Signs updates with two repository secrets (see README → Releasing):
 #   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# Without them the downloads are still published, only without the signed update
+# files, so installed apps don't update themselves from that release.
 name: Release
 
 on:
@@ -56,6 +58,22 @@ jobs:
 
       - run: npm ci
 
+      - name: Signed updates, if the key is set
+        id: sign
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "updater=true" >> "$GITHUB_OUTPUT"
+            echo "config=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: publishing the downloads without update files."
+            echo "updater=false" >> "$GITHUB_OUTPUT"
+            echo '{"bundle":{"createUpdaterArtifacts":false}}' > src-tauri/tauri.unsigned.json
+            echo "config=--config src-tauri/tauri.unsigned.json" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -69,5 +87,5 @@ jobs:
           # Published straight away, so the newest tag is "latest" for the download buttons.
           releaseDraft: false
           prerelease: false
-          includeUpdaterJson: true
-          args: ${{ matrix.args }}
+          includeUpdaterJson: ${{ steps.sign.outputs.updater }}
+          args: ${{ matrix.args }} ${{ steps.sign.outputs.config }}

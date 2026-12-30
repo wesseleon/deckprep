@@ -88,6 +88,8 @@ fn writes_a_library_engine_can_read() {
     assert!(i64::from_be_bytes(raw[17..25].try_into().unwrap()) >= 2);
 
     // A second write replaces Deckprep's own library without a backup.
+    // (Close it first: Windows won't replace a file that is still open.)
+    drop(db);
     let again = write(&dir, &e, 1_798_588_900).unwrap();
     assert!(again.backup.is_none());
     let _ = std::fs::remove_dir_all(&dir);
