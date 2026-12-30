@@ -10,7 +10,7 @@ private extension NSToolbarItem.Identifier {
 
 final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
     static let shared = MainToolbar()
-    private weak var window: NSWindow?
+    private(set) weak var window: NSWindow?
     private var toolbar: NSToolbar?
     private var viewsItem: NSToolbarItemGroup?
     private var actionsItem: NSToolbarItemGroup?
@@ -29,8 +29,6 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
     static let views: [(id: String, label: String, symbol: String)] = [
         ("icons", "Icons", "square.grid.2x2"),
         ("list", "List", "list.bullet"),
-        ("columns", "Columns", "rectangle.split.3x1"),
-        ("gallery", "Gallery", "rectangle.bottomhalf.inset.filled"),
     ]
     static let groups: [(id: String, label: String)] = [
         ("none", "None"), ("folder", "Folder"), ("artist", "Artist"), ("album", "Album"),
@@ -43,17 +41,27 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
         else if let f = searchItem?.searchField { f.window?.makeFirstResponder(f) }
     }
 
+    private var welcomeToolbar: NSToolbar?
+    private let welcomeDelegate = WelcomeToolbarDelegate()
+    private var libraryShown: Bool { toolbar != nil && window?.toolbar === toolbar }
+
     func install(on w: NSWindow) {
         window = w
         let t = NSToolbar(identifier: "DeckprepMain")
         t.delegate = self
         t.displayMode = .iconOnly
         t.allowsUserCustomization = false
-        w.toolbar = t
+        toolbar = t
+        // The welcome screen gets an empty unified toolbar, so the window keeps the macOS 27 title bar
+        // height and the traffic lights keep their inset when no stick is open.
+        let empty = NSToolbar(identifier: "DeckprepWelcome")
+        empty.allowsUserCustomization = false
+        // One flexible space, so AppKit doesn't collapse an empty toolbar when the window is resized.
+        empty.delegate = welcomeDelegate
+        welcomeToolbar = empty
+        w.toolbar = empty
         w.toolbarStyle = .unified
         w.titleVisibility = .hidden
-        t.isVisible = false
-        toolbar = t
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in self?.placeDivider(); self?.reportHeight() }
     }
 
@@ -67,14 +75,15 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
     private func placeDivider() {
         guard let v = spacerView, let w = window, v.window != nil else { return }
         let start = v.convert(v.bounds, to: nil).minX
-        let width = max(0, sidebarWidth + 8 - start)
+        // Finder leaves the same gap after its sidebar as between toolbar groups.
+        let width = max(0, sidebarWidth + 12 - start)
         if abs((spacerWidth?.constant ?? 0) - width) > 0.5 { spacerWidth?.constant = width; w.toolbar?.validateVisibleItems() }
     }
 
     /// Tells the web view how tall the toolbar is, so its content starts below it whatever the display mode.
     private func reportHeight() {
         guard let w = window else { return }
-        let h = (toolbar?.isVisible ?? false) ? w.frame.height - w.contentLayoutRect.height : 0
+        let h = libraryShown ? w.frame.height - w.contentLayoutRect.height : 0
         if abs(h - lastHeight) > 0.5 {
             lastHeight = h
             send("chrome", ["toolbarHeight": h, "sizeMode": Self.sizeMode])
@@ -84,8 +93,8 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
     func update(_ v: [String: Any]) {
         guard let t = toolbar else { return }
         if v["focusSearch"] as? Bool == true { focusSearch(); return }
-        if let visible = v["visible"] as? Bool, t.isVisible != visible {
-            t.isVisible = visible
+        if let visible = v["visible"] as? Bool, libraryShown != visible {
+            window?.toolbar = visible ? t : welcomeToolbar
             // With a library open the window shows its title and subtitle in the toolbar, as Finder does;
             // the system gives them room and truncates them.
             window?.titleVisibility = visible ? .visible : .hidden
@@ -205,17 +214,12 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
             return m
         case .actions:
             let specs: [(String, String, String)] = [("analyze", "Analyze", "waveform"), ("lookup", "Find Info", "text.magnifyingglass"), ("ai", "Fix Names", "sparkles")]
-            let g = NSToolbarItemGroup(itemIdentifier: id)
-            g.subitems = specs.map { spec in
-                let i = NSToolbarItem(itemIdentifier: .init(spec.0))
-                i.label = spec.1
-                i.image = NSImage(systemSymbolName: spec.2, accessibilityDescription: spec.1)
-                i.toolTip = spec.1
-                i.target = self
-                i.action = #selector(act(_:))
-                i.isBordered = true
-                return i
-            }
+            // One momentary segmented control, like Back/Forward and the view switcher: each part gets a
+            // compact, inset hover instead of a full-height button of its own.
+            let g = NSToolbarItemGroup(itemIdentifier: id, images: specs.map { NSImage(systemSymbolName: $0.2, accessibilityDescription: $0.1)! },
+                                       selectionMode: .momentary, labels: specs.map(\.1), target: self, action: #selector(pickAction(_:)))
+            g.controlRepresentation = .expanded
+            for (i, item) in g.subitems.enumerated() { item.toolTip = specs[i].1 }
             g.label = "Actions"
             actionsItem = g
             return g
@@ -299,6 +303,11 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
         groupItem?.menu = groupMenu()
         send("toolbar", ["id": "group", "value": groupBy])
     }
+    private static let actionIds = ["analyze", "lookup", "ai"]
+    @objc private func pickAction(_ g: NSToolbarItemGroup) {
+        guard Self.actionIds.indices.contains(g.selectedIndex) else { return }
+        send("toolbar", ["id": Self.actionIds[g.selectedIndex]])
+    }
     @objc private func act(_ item: NSToolbarItem) {
         send("toolbar", ["id": item.itemIdentifier.rawValue])
     }
@@ -306,4 +315,10 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
         guard let f = n.object as? NSSearchField else { return }
         send("toolbar", ["id": "search", "value": f.stringValue])
     }
+}
+
+final class WelcomeToolbarDelegate: NSObject, NSToolbarDelegate {
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace] }
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? { nil }
 }

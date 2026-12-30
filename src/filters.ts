@@ -1,11 +1,65 @@
 import { needOf, type LibraryView, type TrackItem } from "./api";
 
-export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" } | { kind: "playlist"; id: string } | { kind: "folder"; path: string };
+export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" | "duplicates" } | { kind: "playlist"; id: string } | { kind: "folder"; path: string };
 
 /** A track's folder, as "A/B" with forward slashes and no leading slash. */
 export const folderOf = (t: TrackItem) => t.folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 
 export const hasProblem = (t: TrackItem) => !!t.error || !!t.fixExtension || !t.proposed.title.trim() || !t.proposed.artist.trim();
+
+/** A title or artist reduced to what makes it the same song: no case, accents, featured artists,
+ *  "Original Mix" or punctuation. Other mix names stay, so an extended mix and a radio edit differ. */
+function norm(s: string) {
+  return s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[([]\s*(original( mix)?|original version|explicit|clean)\s*[)\]]/g, "")
+    .replace(/\s+-\s+original mix\s*$/g, "")
+    .replace(/[([]?\s*\b(feat|ft|featuring)\b\.?[^)\]]*[)\]]?/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** Tracks whose length is this close count as the same recording. */
+const SAME_LENGTH = 3;
+
+let dupCache: { tracks: TrackItem[]; sets: Map<string, string> } | null = null;
+
+/** Every track that has a duplicate, with the name of its set ("Artist – Title").
+ *  Same artist and title (as norm reads them) and nearly the same length. */
+export function duplicates(tracks: TrackItem[]): Map<string, string> {
+  if (dupCache?.tracks === tracks) return dupCache.sets;
+  const byName = new Map<string, TrackItem[]>();
+  for (const t of tracks) {
+    const title = norm(t.proposed.title), artist = norm(t.proposed.artist);
+    const k = title ? `${artist}|${title}` : `file|${norm(t.fileName.replace(/\.[^.]+$/, ""))}`;
+    if (k === "file|") continue;
+    byName.set(k, [...(byName.get(k) ?? []), t]);
+  }
+  const sets = new Map<string, string>();
+  for (const list of byName.values()) {
+    if (list.length < 2) continue;
+    const sorted = [...list].sort((a, b) => a.info.duration - b.info.duration);
+    let run: TrackItem[] = [sorted[0]];
+    const close = () => {
+      if (run.length > 1) {
+        const t = run[0];
+        const name = t.proposed.title ? `${t.proposed.artist || "Unknown Artist"} – ${t.proposed.title}` : t.fileName;
+        for (const x of run) sets.set(x.id, name);
+      }
+    };
+    for (const t of sorted.slice(1)) {
+      if (t.info.duration - run[run.length - 1].info.duration <= SAME_LENGTH) run.push(t);
+      else {
+        close();
+        run = [t];
+      }
+    }
+    close();
+  }
+  dupCache = { tracks, sets };
+  return sets;
+}
 
 export function matches(t: TrackItem, f: Filter, lib: LibraryView): boolean {
   switch (f.kind) {
@@ -19,6 +73,8 @@ export function matches(t: TrackItem, f: Filter, lib: LibraryView): boolean {
       return needOf(t) === "ready" && !t.skip;
     case "problems":
       return hasProblem(t);
+    case "duplicates":
+      return duplicates(lib.tracks).has(t.id);
     case "playlist":
       return lib.playlists.find((p) => p.id === f.id)?.trackIds.includes(t.id) ?? false;
     case "folder": {
@@ -37,8 +93,9 @@ export function search(t: TrackItem, q: string) {
     .every((w) => hay.includes(w));
 }
 
-export type ViewMode = "icons" | "list" | "columns" | "gallery";
-export type GroupBy = "none" | "folder" | "artist" | "album" | "genre" | "key" | "status" | "format";
+export type ViewMode = "icons" | "list";
+/** "duplicate" is not offered in the menu: the Duplicates list always groups by it. */
+export type GroupBy = "none" | "folder" | "artist" | "album" | "genre" | "key" | "status" | "format" | "duplicate";
 
 export const GROUPS: { id: GroupBy; label: string }[] = [
   { id: "none", label: "None" },
@@ -72,6 +129,8 @@ export function groupOf(t: TrackItem, g: GroupBy): string {
       return t.skip ? "Left Out" : STATUS_GROUP[needOf(t)];
     case "format":
       return (t.info.format || "other").toUpperCase();
+    case "duplicate":
+      return dupCache?.sets.get(t.id) ?? "";
   }
 }
 

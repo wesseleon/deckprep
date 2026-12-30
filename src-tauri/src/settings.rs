@@ -140,8 +140,46 @@ fn entry(name: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new("app.deckprep.desktop", name).map_err(|e| e.to_string())
 }
 
+// Reading a key from the macOS keychain can ask for the login password, so keys are read only
+// when they are used, and at most once per launch. Which keys are saved is kept in a small list
+// next to the settings (names only, never values), so showing Settings never touches the keychain.
+static CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+
+fn index_path() -> PathBuf {
+    path().with_file_name("saved-keys.json")
+}
+
+/// Names of the keys saved in the keychain.
+pub fn saved_secrets() -> Vec<String> {
+    if let Some(list) = std::fs::read(index_path()).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()) {
+        return list.into_iter().filter(|n| SECRETS.contains(&n.as_str())).collect();
+    }
+    // Saved before this list existed: check once, then remember.
+    let list: Vec<String> = SECRETS.iter().filter(|n| !secret(n).is_empty()).map(|n| n.to_string()).collect();
+    write_index(&list);
+    list
+}
+
+fn write_index(list: &[String]) {
+    let p = index_path();
+    let _ = std::fs::create_dir_all(p.parent().unwrap());
+    let _ = std::fs::write(p, serde_json::to_vec(list).unwrap());
+}
+
 pub fn secret(name: &str) -> String {
-    entry(name).and_then(|e| e.get_password().map_err(|e| e.to_string())).unwrap_or_default()
+    let mut cache = CACHE.lock().unwrap();
+    let map = cache.get_or_insert_with(Default::default);
+    if let Some(v) = map.get(name) {
+        return v.clone();
+    }
+    let v = entry(name).and_then(|e| e.get_password().map_err(|e| e.to_string())).unwrap_or_default();
+    map.insert(name.to_string(), v.clone());
+    v
+}
+
+/// A key's value, or empty without asking the keychain when it isn't saved.
+pub fn secret_if_saved(name: &str) -> String {
+    if saved_secrets().iter().any(|n| n == name) { secret(name) } else { String::new() }
 }
 
 pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
@@ -151,19 +189,26 @@ pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
     let e = entry(name)?;
     if value.is_empty() {
         match e.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(err) => Err(err.to_string()),
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(err) => return Err(err.to_string()),
         }
     } else {
-        e.set_password(value).map_err(|e| e.to_string())
+        e.set_password(value).map_err(|e| e.to_string())?;
     }
+    CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(name.to_string(), value.to_string());
+    let mut list: Vec<String> = saved_secrets().into_iter().filter(|n| n != name).collect();
+    if !value.is_empty() {
+        list.push(name.to_string());
+    }
+    write_index(&list);
+    Ok(())
 }
 
 pub fn credentials(s: &Settings) -> deckprep_core::metadata::Credentials {
     deckprep_core::metadata::Credentials {
         spotify_client_id: s.spotify_client_id.clone(),
-        spotify_client_secret: secret("spotifyClientSecret"),
+        spotify_client_secret: if s.spotify_client_id.is_empty() { String::new() } else { secret_if_saved("spotifyClientSecret") },
         soundcloud_client_id: s.soundcloud_client_id.clone(),
-        soundcloud_client_secret: secret("soundcloudClientSecret"),
+        soundcloud_client_secret: if s.soundcloud_client_id.is_empty() { String::new() } else { secret_if_saved("soundcloudClientSecret") },
     }
 }

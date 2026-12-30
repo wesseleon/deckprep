@@ -110,7 +110,7 @@ fn native_view(app: &AppHandle, v: &SettingsView) -> serde_json::Value {
 
 fn settings_view(app: &AppHandle) -> SettingsView {
     let s = app.state::<AppState>().settings.lock().unwrap().clone();
-    let secrets = settings::SECRETS.iter().filter(|n| !settings::secret(n).is_empty()).map(|n| n.to_string()).collect();
+    let secrets = settings::saved_secrets();
     SettingsView { settings: s, secrets, version: app.package_info().version.to_string(), glass_supported: GLASS_SUPPORTED.load(Ordering::Relaxed) }
 }
 
@@ -230,6 +230,19 @@ async fn test_ai(app: AppHandle) -> Result<String, String> {
     Ok(format!("{} – {}{}", g.artist, g.title, if g.mix.is_empty() { String::new() } else { format!(" ({})", g.mix) }))
 }
 
+/// macOS: shows the first-run tour as a native sheet. Elsewhere the web view draws it.
+#[tauri::command]
+fn show_tour(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let json = native_view(&app, &settings_view(&app));
+        app.run_on_main_thread(move || native::tour_show(&json)).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    #[allow(unreachable_code)]
+    Ok(false)
+}
+
 /// Opens the Settings window (or brings it forward) at a pane.
 #[tauri::command]
 fn open_settings(app: AppHandle, pane: Option<String>) -> Result<(), String> {
@@ -289,6 +302,15 @@ fn native_toolbar(app: AppHandle, state: serde_json::Value) {
     let _ = (app, state);
 }
 
+/// The native track inspector (macOS): what it shows and where the web view's column for it is.
+#[tauri::command]
+fn native_inspector(app: AppHandle, view: serde_json::Value) {
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(move || native::inspector_update(&view));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, view);
+}
+
 /// What the native Settings window and toolbar ask for.
 #[cfg(target_os = "macos")]
 fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
@@ -303,7 +325,7 @@ fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
             let value = v["value"].as_str().unwrap_or_default().to_string();
             let _ = set_secret(app.clone(), name, value);
         }
-        "toolbar" | "chrome" => {
+        "toolbar" | "chrome" | "inspector" => {
             let _ = app.emit_to("main", kind, v);
         }
         "action" => match v["id"].as_str().unwrap_or_default() {
@@ -313,6 +335,9 @@ fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
             "clearCache" => {
                 let _ = clear_cache();
                 settings_changed(app);
+            }
+            "tourDone" => {
+                let _ = app.emit_to("main", "tour-done", ());
             }
             "checkUpdates" => {
                 let _ = app.emit_to("main", "check-updates", ());
@@ -781,8 +806,10 @@ pub fn run() {
             save_settings,
             set_secret,
             open_settings,
+            show_tour,
             system_icons,
             native_toolbar,
+            native_inspector,
             test_ai,
             set_artwork_data,
             open_help,

@@ -53,7 +53,7 @@ final class SettingsModel: ObservableObject {
 
 final class TextBox: ObservableObject { @Published var value = "" }
 
-private struct Secret: View {
+struct Secret: View {
     let name: String
     let title: String
     var prompt = ""
@@ -86,7 +86,7 @@ private struct Secret: View {
     }
 }
 
-private func hint(_ text: String) -> some View {
+func hint(_ text: String) -> some View {
     Text(text).font(.callout).foregroundStyle(.secondary)
 }
 
@@ -351,7 +351,7 @@ let musicServices: [MusicService] = [
 
 final class Connecting: ObservableObject { @Published var service: MusicService? }
 
-private struct ServiceRow: View {
+struct ServiceRow: View {
     let service: MusicService
     @ObservedObject var m: SettingsModel
     @ObservedObject var connecting: Connecting
@@ -384,7 +384,7 @@ private struct ServiceRow: View {
     }
 }
 
-private struct ConnectSheet: View {
+struct ConnectSheet: View {
     let service: MusicService
     @ObservedObject var m: SettingsModel
     let done: () -> Void
@@ -475,26 +475,63 @@ let aiProviders: [AIProvider] = [
     .init(id: "custom", name: "Other (OpenAI-compatible)", secret: "customApiKey", model: "", url: "", note: "Any server that speaks the OpenAI chat API, such as OpenRouter, Groq or a local agent."),
 ]
 
+/// The AI providers as tiles with their marks, for picking at a glance (the tour).
+struct ProviderTiles: View {
+    @ObservedObject var m: SettingsModel
+    let ids: [String]
+    var body: some View {
+        let id = (m.s["aiProvider"] as? String) ?? "apple"
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+            ForEach(aiProviders.filter { ids.contains($0.id) }, id: \.id) { p in
+                let on = p.id == id
+                Button { selectProvider(p.id, m) } label: {
+                    VStack(spacing: 8) {
+                        BrandTile(id: p.id, size: 40)
+                        Text(p.name.replacingOccurrences(of: " (on this Mac)", with: ""))
+                            .font(.callout)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(on ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04)))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: on ? 2 : 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+func selectProvider(_ v: String, _ m: SettingsModel) {
+    let n = aiProviders.first { $0.id == v } ?? aiProviders[0]
+    m.s["aiProvider"] = v
+    m.s["aiModel"] = n.model
+    m.s["aiBaseUrl"] = n.url
+    send("settings", m.s)
+}
+
 struct AIPane: View {
     @ObservedObject var m: SettingsModel
+    /// Hides the pop-up, when the tour shows ProviderTiles above the pane instead.
+    var tiles: Bool? = nil
     var body: some View {
         let id = (m.s["aiProvider"] as? String) ?? "apple"
         let p = aiProviders.first { $0.id == id } ?? aiProviders[0]
         pane {
             Section {
-                Picker(selection: Binding(get: { id }, set: { v in
-                    let n = aiProviders.first { $0.id == v } ?? aiProviders[0]
-                    m.s["aiProvider"] = v
-                    m.s["aiModel"] = n.model
-                    m.s["aiBaseUrl"] = n.url
-                    send("settings", m.s)
-                })) {
+                if tiles == nil {
+                Picker(selection: Binding(get: { id }, set: { selectProvider($0, m) })) {
                     ForEach(aiProviders, id: \.id) { Text($0.name).tag($0.id) }
                 } label: {
                     HStack(spacing: 12) {
                         BrandTile(id: id)
                         Text("Provider")
                     }
+                }
                 }
                 if let secret = p.secret {
                     Secret(name: secret, title: "API key", model: m)
@@ -515,7 +552,7 @@ struct AIPane: View {
                     Button("Test") { send("action", ["id": "testAi"]) }
                 }
             } header: {
-                Text("AI for Fix Names")
+                if tiles == nil { Text("AI for Fix Names") }
             } footer: {
                 hint("\(p.note) Optional: tempo, key and matching work without it. Fix Names sends file names and tags, never audio.")
             }

@@ -177,6 +177,18 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--inspector-width);
   min-height: 0;
+  /* The inspector slides in and out from the trailing edge, as in Finder and Music. */
+  transition: grid-template-columns var(--duration-slow) var(--ease-out);
+}
+.workspace__side {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.workspace__side > .inspector {
+  flex: none;
+  width: var(--inspector-width);
 }
 
 /* ---- Toolbar ---- */
@@ -868,6 +880,9 @@
 }
 .help__steps {
   list-style: none;
+  /* The number badges are the markers, so no list indent: steps line up with the text above. */
+  padding: 0;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
@@ -1182,168 +1197,12 @@
 .tile-item:hover .play-badge,
 .inspector__art:hover .play-badge,
 .inspector__art:focus-within .play-badge,
-.gallery-view__art:hover .play-badge,
 .play-badge--on,
 .play-badge:focus-visible {
   opacity: 1;
 }
 .play-badge:active {
   transform: scale(var(--press-scale));
-}
-
-/* ---- Columns view ---- */
-.columns-view {
-  display: flex;
-  overflow-x: auto;
-  min-height: 0;
-}
-.columns-view__col {
-  flex: none;
-  width: var(--column-width);
-  overflow-y: auto;
-  padding: var(--space-2);
-  border-right: var(--border-width) solid var(--separator);
-  list-style: none;
-}
-.columns-view__col--files {
-  flex: 1;
-  min-width: var(--column-width);
-  border-right: none;
-}
-.col-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  height: var(--col-row-height);
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: var(--row-radius);
-  background: transparent;
-  color: var(--text);
-  font-size: var(--list-text, var(--text-md));
-  text-align: left;
-}
-/* As Finder's column view: a filled folder in the accent colour, a plain chevron at the end. */
-.col-row > .icon:first-child {
-  width: var(--col-icon);
-  height: var(--col-icon);
-  color: var(--accent, var(--accent-fallback));
-}
-.col-row > .icon:last-child {
-  width: var(--col-chevron);
-  height: var(--col-chevron);
-  color: var(--text-secondary);
-}
-.col-row .cover {
-  width: var(--col-icon);
-  height: var(--col-icon);
-  border-radius: var(--radius-xs);
-}
-.col-row__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.col-row__count {
-  color: var(--text-tertiary);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-.col-row--open {
-  background: var(--bg-selected-inactive);
-}
-.col-row--selected {
-  background: var(--accent, var(--accent-fallback));
-  color: var(--text-on-selected);
-}
-.col-row--selected .col-row__count,
-.col-row--selected .icon,
-.col-row--selected > .icon:first-child,
-.col-row--selected > .icon:last-child {
-  color: inherit;
-}
-.columns-view__hint {
-  padding: var(--space-5);
-  color: var(--text-tertiary);
-  font-size: var(--text-sm);
-}
-
-/* ---- Gallery view ---- */
-.gallery-view {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  outline: none;
-}
-.gallery-view__stage {
-  container-type: size;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-5);
-  padding: var(--space-6);
-}
-.gallery-view__art {
-  position: relative;
-  /* Square, as large as the stage allows either way. */
-  width: min(85cqh, 100cqw - 2 * var(--space-6), var(--gallery-art));
-  aspect-ratio: 1;
-}
-.gallery-view__art .cover {
-  width: 100%;
-  height: 100%;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-dialog);
-}
-/* As Finder: the details live in the side panel, so the stage shows only the picture. */
-.workspace:not(.workspace--wide) .gallery-view__meta {
-  display: none;
-}
-.gallery-view__meta {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  text-align: center;
-}
-.gallery-view__meta strong {
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-}
-.gallery-view__meta span {
-  color: var(--text-secondary);
-}
-.gallery-view__facts {
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-.gallery-view__strip {
-  display: flex;
-  gap: var(--space-2);
-  overflow-x: auto;
-  padding: var(--space-3) var(--space-5);
-}
-/* Larger thumbnails; the current one sits on a soft rounded square, as in Finder. */
-.strip-item {
-  flex: none;
-  padding: var(--space-2);
-  border: none;
-  border-radius: var(--tile-art-radius);
-  background: transparent;
-}
-.strip-item .cover {
-  width: var(--gallery-thumb);
-  height: var(--gallery-thumb);
-  border-radius: var(--radius-xs);
-}
-.strip-item--current {
-  background: var(--tile-selected-bg);
 }
 
 /* ---- Now playing ---- */
@@ -1612,7 +1471,7 @@
   position: relative;
 }
 /* Room under the last rows for the floating play bar. */
-.workspace__list:has(.player) :is(.table__body, .grid-view, .columns-view__col, .gallery-view) {
+.workspace__list:has(.player) :is(.table__body, .grid-view) {
   padding-bottom: calc(var(--player-height) + 2 * var(--space-5));
 }
 .workspace__list {
@@ -1627,7 +1486,7 @@
   min-height: 0;
 }
 .workspace--wide {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 0px;
 }
 /* As Finder's and Xcode's inspectors: a plain, large "No Selection". */
 .inspector__none {
@@ -1985,3 +1844,10 @@ button.pathbar__item:hover {
 .onboard__result--ok { color: var(--green); }
 .onboard__result--bad { color: var(--red); }
 .brand-mark--gemini { background: var(--gemini-bg); }
+
+/* Tour (Windows and Linux; macOS shows a native sheet). Plain symbols in the accent colour. */
+.onboard .onboard__group,
+.onboard .provider { border-radius: var(--group-radius); }
+.onboard .badge { font-size: var(--text-sm); padding: var(--space-1) var(--space-3); }
+.onboard .badge .icon { width: var(--icon-size); height: var(--icon-size); }
+

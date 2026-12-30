@@ -163,6 +163,8 @@ pub fn from_files(dat: &[u8], ext: &[u8]) -> Option<Waves> {
 mod tests {
     use super::*;
 
+    // `compute` decodes with macOS's afconvert; other platforms decode first and use `compute_from_samples`.
+    #[cfg(target_os = "macos")]
     #[test]
     fn decodes_a_wav_into_waveforms() {
         // 2 s of a 440 Hz tone, 16-bit mono, louder in the second half.
@@ -201,5 +203,23 @@ mod tests {
         assert_eq!(h(waves.preview[399]), 24, "loudest part fills the preview");
         assert!((5..=7).contains(&h(waves.preview[0])), "quarter level: {}", h(waves.preview[0]));
         assert!(waves.tiny.iter().all(|b| b >> 5 == 0 && *b <= 15));
+    }
+
+    #[test]
+    fn waveforms_from_decoded_samples() {
+        // The same 2 s tone, as the samples Windows and Linux pass in.
+        let rate = 44100u32;
+        let samples: Vec<f32> = (0..rate * 2)
+            .map(|n| {
+                let amp = if n < rate { 0.25 } else { 1.0 };
+                (n as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * amp
+            })
+            .collect();
+        let waves = compute_from_samples(&samples, rate).expect("waveforms");
+        assert_eq!(waves.preview.len(), 400);
+        assert_eq!(waves.tiny.len(), 100);
+        let h = |b: u8| b & 31;
+        assert_eq!(h(waves.preview[399]), 24, "loudest part fills the preview");
+        assert!(h(waves.preview[0]) < h(waves.preview[399]), "the quiet half is lower");
     }
 }

@@ -1,3 +1,4 @@
+import type React from "react";
 // First-run tour: what Deckprep does, the services it can use, and an AI for Fix Names.
 // A sheet over the welcome window. Everything here is also in Settings; nothing is required.
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -10,24 +11,28 @@ export const ONBOARDED_KEY = "onboarded";
 type Step = "welcome" | "services" | "ai" | "done";
 const STEPS: Step[] = ["welcome", "services", "ai", "done"];
 
-const FEATURES: { icon: IconName; title: string; text: string }[] = [
+const FEATURES: { icon: IconName; tone: "orange" | "pink" | "purple" | "lime"; title: string; text: string }[] = [
   {
     icon: "tag",
+    tone: "orange",
     title: "Tags and covers",
     text: "Finds the right title, artist, album and cover for every track, and writes them into the file.",
   },
   {
     icon: "metronome",
+    tone: "pink",
     title: "Tempo and key",
     text: "Measures BPM and key on this computer, in Camelot or musical notation.",
   },
   {
     icon: "list",
+    tone: "purple",
     title: "Playlists",
     text: "Brings in playlists from Spotify, SoundCloud and Deezer, matched to the music you have.",
   },
   {
     icon: "drive",
+    tone: "lime",
     title: "Ready for the CDJs",
     text: "Writes the library Pioneer players read, with a backup first. No rekordbox needed.",
   },
@@ -124,13 +129,13 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
         {step === "welcome" && (
           <>
             <header className="onboard__hero">
-              <AppIcon size={72} />
+              <AppIcon size={88} />
               <h2 id="onboard-title">Welcome to Deckprep</h2>
-              <p>Get a USB stick ready for the CDJs in a few clicks.</p>
+              <p>Get tracks ready for the CDJs in a few clicks.</p>
             </header>
             <ul className="onboard__features">
-              {FEATURES.map((f) => (
-                <li key={f.title}>
+              {FEATURES.map((f, n) => (
+                <li key={f.title} style={{ "--i": n } as React.CSSProperties}>
                   <span className="onboard__feature-icon">
                     <Icon name={f.icon} />
                   </span>
@@ -159,7 +164,7 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
               <Row mark={<BrandMark brand="deezer" />} title="Deezer" detail="Matches, covers and playlists. No account needed.">
                 <Ready />
               </Row>
-              <Row mark={<BrandMark brand="apple" />} title="Apple Music" detail="Matches and covers. No account needed.">
+              <Row mark={<BrandMark brand="applemusic" />} title="Apple Music" detail="Matches and covers. No account needed.">
                 <Ready />
               </Row>
               <Row mark={<BrandMark brand="spotify" />} title="Spotify" detail={spotify ? "Playlists of any length." : "Public playlists up to 100 tracks work now. Add your own app for longer ones."}>
@@ -279,16 +284,16 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
         </div>
         <div className="onboard__actions">
           {i > 0 && i < STEPS.length - 1 && (
-            <Button variant="plain" onClick={() => setStep(STEPS[i - 1])}>
+            <Button large variant="plain" onClick={() => setStep(STEPS[i - 1])}>
               Back
             </Button>
           )}
           {step === "welcome" && (
-            <Button variant="plain" onClick={finish}>
+            <Button large variant="plain" onClick={finish}>
               Skip
             </Button>
           )}
-          <Button variant="primary" onClick={next}>
+          <Button large variant="primary" onClick={next}>
             {step === "done" ? "Get Started" : step === "ai" && !aiReady ? "Not Now" : "Continue"}
           </Button>
         </div>

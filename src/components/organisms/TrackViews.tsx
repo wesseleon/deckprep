@@ -1,8 +1,8 @@
-// The other ways to see the tracks, as in Finder: icons (covers), columns (by folder) and gallery.
+// The icon view (covers), as in Finder, and the player and path bars.
 // The list view is TrackTable.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatDuration, keyLabel, type Settings, type TrackItem } from "../../api";
-import { folderOf, folderTree, grouped, type FolderNode, type GroupBy } from "../../filters";
+import { grouped, type GroupBy } from "../../filters";
 import { player, usePlayer, usePlayerTime } from "../../player";
 import { Icon } from "../atoms";
 import { CoverArt } from "../molecules";
@@ -15,11 +15,13 @@ interface ViewProps {
   notation: Settings["keyNotation"];
   empty: string;
   group: GroupBy;
+  onMenu?: (t: TrackItem) => void;
 }
 
 /** Click, Shift-click and Cmd/Ctrl-click, over tracks in the order shown. */
 function useSelect(order: TrackItem[], p: ViewProps) {
   return (e: MouseEvent, t: TrackItem) => {
+    if (e.button === 2 && p.selected.has(t.id)) return;
     if (e.shiftKey && p.anchor) {
       const a = order.findIndex((x) => x.id === p.anchor);
       const b = order.findIndex((x) => x.id === t.id);
@@ -71,6 +73,10 @@ export function TrackGrid(p: ViewProps) {
                 className={p.selected.has(t.id) ? "tile-item tile-item--selected" : "tile-item"}
                 onMouseDown={(e) => click(e, t)}
                 onDoubleClick={() => player.play(t)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  p.onMenu?.(t);
+                }}
               >
                 <span className="tile-item__art">
                   <CoverArt art={t.proposedArt ?? t.currentArt} size="small" />
@@ -85,120 +91,6 @@ export function TrackGrid(p: ViewProps) {
           </div>
         </section>
       ))}
-    </div>
-  );
-}
-
-export function TrackColumns(p: ViewProps) {
-  const tree = useMemo(() => folderTree(p.tracks), [p.tracks]);
-  const [path, setPath] = useState<string[]>([]);
-  // Columns of folders down the chosen path, then the tracks right in the last folder.
-  const cols: FolderNode[][] = [tree];
-  let node: FolderNode | undefined;
-  for (const name of path) {
-    node = cols[cols.length - 1].find((n) => n.name === name);
-    if (!node) break;
-    if (node.children.length) cols.push(node.children);
-  }
-  const here = node?.path;
-  // Node paths are full folder paths; at the top, the files loose in the root (or in Contents).
-  const files = sortByTitle(p.tracks.filter((t) => (here === undefined ? /^(contents)?$/i.test(folderOf(t)) : folderOf(t) === here)));
-  const click = useSelect(files, p);
-  if (!p.tracks.length) return <p className="table__empty">{p.empty}</p>;
-  return (
-    <div className="columns-view">
-      {cols.map((list, depth) => (
-        <ul key={depth} className="columns-view__col" role="listbox" aria-label={depth ? path[depth - 1] : "Folders"}>
-          {list.map((n) => (
-            <li key={n.path}>
-              <button
-                type="button"
-                className={path[depth] !== n.name ? "col-row" : depth === path.length - 1 && !files.some((t) => p.selected.has(t.id)) ? "col-row col-row--selected" : "col-row col-row--open"}
-                onClick={() => setPath([...path.slice(0, depth), n.name])}
-                title={`${n.count} tracks`}
-              >
-                <Icon name="folderFill" />
-                <span className="col-row__name">{n.name}</span>
-                <Icon name="chevron" small />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ))}
-      <ul className="columns-view__col columns-view__col--files" role="listbox" aria-multiselectable>
-        {files.map((t) => (
-          <li key={t.id}>
-            <div
-              role="option"
-              aria-selected={p.selected.has(t.id)}
-              className={p.selected.has(t.id) ? "col-row col-row--selected" : "col-row"}
-              onMouseDown={(e) => click(e, t)}
-              onDoubleClick={() => player.play(t)}
-            >
-              <CoverArt art={t.proposedArt ?? t.currentArt} size="thumb" />
-              <span className="col-row__name">{t.proposed.title || t.fileName}</span>
-            </div>
-          </li>
-        ))}
-        {!files.length && <li className="columns-view__hint">Choose a folder.</li>}
-      </ul>
-    </div>
-  );
-}
-
-export function TrackGallery(p: ViewProps) {
-  const order = useMemo(() => sortByTitle(p.tracks), [p.tracks]);
-  const click = useSelect(order, p);
-  const current = order.find((t) => t.id === p.anchor && p.selected.has(t.id)) ?? order[0];
-  // As in Finder, the gallery always has its shown item selected.
-  useEffect(() => {
-    if (current && !p.selected.has(current.id)) p.onSelect(new Set([current.id]), current.id);
-  }, [current?.id]);
-  if (!current) return <p className="table__empty">{p.empty}</p>;
-  const i = order.indexOf(current);
-  const step = (d: number) => {
-    const t = order[Math.max(0, Math.min(order.length - 1, i + d))];
-    if (t) p.onSelect(new Set([t.id]), t.id);
-  };
-  return (
-    <div
-      className="gallery-view"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowRight") step(1);
-        if (e.key === "ArrowLeft") step(-1);
-      }}
-    >
-      <div className="gallery-view__stage">
-        <span className="gallery-view__art" onDoubleClick={() => player.play(current)}>
-          <CoverArt art={current.proposedArt ?? current.currentArt} />
-          <PlayBadge t={current} />
-        </span>
-        <div className="gallery-view__meta">
-          <strong>{current.proposed.title || current.fileName}</strong>
-          <span>{current.proposed.artist}</span>
-          <span className="gallery-view__facts">{[current.proposed.bpm && `${Math.round(current.proposed.bpm)} BPM`, current.proposed.key && keyLabel(current.proposed.key, p.notation), formatDuration(current.info.duration)].filter(Boolean).join(" · ")}</span>
-        </div>
-      </div>
-      <div className="gallery-view__strip" role="listbox">
-        {order.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="option"
-            aria-selected={t.id === current.id}
-            className={t.id === current.id ? "strip-item strip-item--current" : "strip-item"}
-            onMouseDown={(e) => click(e, t)}
-            onDoubleClick={() => player.play(t)}
-            ref={(el) => {
-              if (el && t.id === current.id) el.scrollIntoView({ block: "nearest", inline: "nearest" });
-            }}
-            title={t.proposed.title}
-          >
-            <CoverArt art={t.proposedArt ?? t.currentArt} size="thumb" />
-          </button>
-        ))}
-      </div>
     </div>
   );
 }

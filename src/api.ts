@@ -190,6 +190,8 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<LibraryView>("save_settings", { settings }),
   setSecret: (name: SecretName, value: string) => invoke<void>("set_secret", { name, value }),
   openSettings: (pane?: string) => invoke<void>("open_settings", { pane }),
+  /** True when macOS showed its native tour sheet; false means the web view draws the tour. */
+  showTour: () => invoke<boolean>("show_tour"),
   openHelp: (topic?: string) => invoke<void>("open_help", { topic }),
   forgetSecrets: () => invoke<void>("forget_secrets"),
   clearCache: () => invoke<number>("clear_cache"),
@@ -207,6 +209,7 @@ export const api = {
   setArtworkData: (id: string, bytes: Uint8Array) => invoke<TrackItem>("set_artwork_data", { id, bytes: Array.from(bytes) }),
   testAi: () => invoke<string>("test_ai"),
   nativeToolbar: (state: unknown) => invoke<void>("native_toolbar", { state }),
+  nativeInspector: (view: unknown) => invoke<void>("native_inspector", { view }),
   clearArtwork: (id: string) => invoke<TrackItem>("clear_artwork", { id }),
   importPlaylist: (url: string) => invoke<Playlist>("import_playlist", { url }),
   removePlaylist: (id: string) => invoke<void>("remove_playlist", { id }),

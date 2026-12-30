@@ -4,11 +4,12 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, needOf, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
-import { folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
+import { api, changedFields, needOf, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
+import { duplicates, folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
 import { installMacMenu, type MenuActions } from "./menu";
-import { ApplyDialog, DropZone, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackColumns, TrackGallery, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
+import { ApplyDialog, DropZone, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
 import { player } from "./player";
+import { popupMenu, revealLabel } from "./contextMenu";
 import { useStatus, n, toast } from "./feedback";
 import { listen } from "@tauri-apps/api/event";
 import { ProgressBar } from "./components/atoms";
@@ -27,11 +28,14 @@ const FILTER_TITLE: Record<string, string> = {
   pending: "Changes to Write",
   ready: "Ready",
   problems: "Needs a Look",
+  duplicates: "Duplicates",
 };
 
 export default function App({ platform = "linux" }: { platform?: string }) {
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [touring, setTouring] = useState(() => !localStorage.getItem(ONBOARDED_KEY));
+  // On macOS the tour is a native sheet; the web view draws it elsewhere, or when the sheet can't open.
+  const [webTour, setWebTour] = useState(false);
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [library, setLibrary] = useState<LibraryView | null>(null);
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
@@ -63,7 +67,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   };
   const [query, setQuery] = useState("");
   // Finder's views and groups, remembered between launches.
-  const [view, setViewState] = useState<ViewMode>(() => (localStorage.getItem("view") as ViewMode) || "list");
+  const [view, setViewState] = useState<ViewMode>(() => (localStorage.getItem("view") === "icons" ? "icons" : "list"));
   const [group, setGroupState] = useState<GroupBy>(() => (localStorage.getItem("group") as GroupBy) || "none");
   const setView = (v: ViewMode) => {
     localStorage.setItem("view", v);
@@ -87,12 +91,39 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   const [dragging, setDragging] = useState(false);
   /** Tracks that just changed, highlighted for a moment. */
   const [flash, setFlash] = useState<Set<string>>(new Set());
+  // Where the sidebar ends, measured, so the native toolbar's Back/Forward start past it (as in Finder).
+  const [sidebarEdge, setSidebarEdge] = useState(0);
+  useEffect(() => {
+    const el = document.querySelector(".sidebar");
+    if (!el) return;
+    const measure = () => setSidebarEdge(Math.round(el.getBoundingClientRect().right));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [library]);
   const flashTimer = useRef<number | undefined>(undefined);
   const flashIds = useCallback((ids: string[]) => {
     setFlash(new Set(ids));
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlash(new Set()), 1400);
   }, []);
+
+  useEffect(() => {
+    if (!touring) return;
+    if (platform !== "macos") return setWebTour(true);
+    api.showTour().then((shown) => !shown && setWebTour(true), () => setWebTour(true));
+    const un = listen("tour-done", () => {
+      localStorage.setItem(ONBOARDED_KEY, "1");
+      setTouring(false);
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [touring, platform]);
+  useEffect(() => {
+    if (!touring) setWebTour(false);
+  }, [touring]);
 
   // ---- Loading ----
   const refreshVolumes = useCallback(() => api.listVolumes().then(setVolumes).catch(() => {}), []);
@@ -182,6 +213,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       pending: ts.filter((t) => needOf(t) === "pending").length,
       ready: ts.filter((t) => needOf(t) === "ready" && !t.skip).length,
       problems: ts.filter(hasProblem).length,
+      duplicates: duplicates(ts).size,
     };
   }, [library]);
   const selectedTracks = useMemo(() => (library ? library.tracks.filter((t) => selected.has(t.id)) : []), [library, selected]);
@@ -247,6 +279,27 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     setFilter({ kind: "playlist", id: pl.id });
     toast("success", `Imported “${pl.name}”`, { detail: pl.missing.length ? `${n(pl.trackIds.length, "track")} matched, ${pl.missing.length} not on this stick.` : `All ${n(pl.trackIds.length, "track")} matched.` });
     return pl;
+  };
+  /** The right-click menu of a track: for the selection when the track is in it, else for that track alone. */
+  const trackMenu = (t: TrackItem) => {
+    if (!library) return;
+    const ids = selected.has(t.id) ? [...selected] : [t.id];
+    const list = library.tracks.filter((x) => ids.includes(x.id));
+    const many = list.length > 1 ? ` ${list.length} Tracks` : "";
+    const skipped = list.every((x) => x.skip);
+    popupMenu([
+      { text: "Play", action: () => player.play(t) },
+      { text: revealLabel(platform), action: () => reveal(t.path) },
+      "-",
+      { text: `Analyze${many}`, action: () => run(TASK.analyze, () => api.analyze(ids), { title: `Analyzed ${n(ids.length, "track")}`, detail: "Tempo, beat grid and key are ready to apply." }) },
+      { text: `Find Info${many}`, action: () => run(TASK.lookup, () => api.lookup(ids), { title: `Looked up ${n(ids.length, "track")}`, detail: "Suggestions are shown in orange. Check them before you apply." }) },
+      ...(list.length === 1 ? [{ text: "Choose Cover…", action: () => chooseArt(t.id) }] : []),
+      "-",
+      { text: "Revert to Tags in File", enabled: list.some((x) => changedFields(x).length > 0 || !!x.proposedArt), action: () => list.forEach((x) => revert(x.id)) },
+      { text: "Leave Out When Applying", checked: skipped, action: () => bulk(ids, "skip", !skipped) },
+      "-",
+      { text: list.length > 1 ? "Copy File Paths" : "Copy File Path", action: () => navigator.clipboard.writeText(list.map((x) => x.path).join("\n")) },
+    ]).catch(() => {});
   };
   const removePlaylist = async (id: string) => {
     const name = library?.playlists.find((p) => p.id === id)?.name;
@@ -412,7 +465,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
         visible: !!library,
         canBack: hist.current.pos > 0,
         canForward: hist.current.pos < hist.current.list.length - 1,
-        sidebarWidth: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-width")) || 220,
+        sidebarWidth: sidebarEdge || parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-width")) || 220,
         title,
         subtitle: busy ?? status ?? subtitle,
         canAct,
@@ -424,7 +477,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
         applyEnabled: canAct && applyCountNow > 0,
       })
       .catch(() => {});
-  }, [native, library, scope.length, scopeLabel, busy, view, group, query, applyCountNow, title, subtitle, status, filter]);
+  }, [native, library, scope.length, scopeLabel, busy, view, group, query, applyCountNow, title, subtitle, status, filter, sidebarEdge]);
   // Stop playing when the stick closes.
   useEffect(() => {
     if (!library) player.stop();
@@ -484,17 +537,16 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                   tracks: visible,
                   selected,
                   anchor,
-                  group,
+                  group: filter.kind === "duplicates" ? ("duplicate" as const) : group,
                   notation: s?.keyNotation ?? "camelot",
-                  empty: query ? "No tracks match your search." : filter.kind === "process" ? "Nothing left to process." : "No tracks here.",
+                  empty: query ? "No tracks match your search." : filter.kind === "process" ? "Nothing left to process." : filter.kind === "duplicates" ? "No duplicates found." : "No tracks here.",
                   onSelect: (ids: Set<string>, a?: string) => {
                     setSelected(ids);
                     if (a !== undefined) setAnchor(a);
                   },
+                  onMenu: trackMenu,
                 };
                 if (view === "icons") return <TrackGrid {...props} />;
-                if (view === "columns") return <TrackColumns {...props} />;
-                if (view === "gallery") return <TrackGallery {...props} />;
                 return <TrackTable {...props} flash={flash} />;
               })()}
               <PlayerBar queue={visible} />
@@ -506,7 +558,11 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                 />
               )}
               </div>
-              {inspectorShown && <Inspector
+              <div className="workspace__side">
+              <Inspector
+                shown={inspectorShown}
+                native={native}
+                covered={dragging || importing || !!applying || (touring && !webTour)}
                 tracks={selectedTracks}
                 notation={s?.keyNotation ?? "camelot"}
                 busy={!!busy}
@@ -519,7 +575,8 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                 onArtUrl={artUrl}
                 onClearArt={clearArt}
                 onReveal={reveal}
-              />}
+              />
+              </div>
             </div>
             {progress && busy && (
               <footer className="statusbar" role="status">
@@ -531,7 +588,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
         </>
       )}
 
-      {touring && <Onboarding view={settings} platform={platform} onDone={() => setTouring(false)} />}
+      {touring && webTour && <Onboarding view={settings} platform={platform} onDone={() => setTouring(false)} />}
       <Toasts />
       {dragging && <DropZone />}
       {importing && <ImportDialog onImport={importPlaylist} onClose={() => setImporting(false)} />}

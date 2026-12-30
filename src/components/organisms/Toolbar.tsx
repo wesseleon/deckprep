@@ -28,8 +28,6 @@ interface Props {
 export const VIEWS: { id: ViewMode; label: string; icon: IconName }[] = [
   { id: "icons", label: "Icons", icon: "grid" },
   { id: "list", label: "List", icon: "rows" },
-  { id: "columns", label: "Columns", icon: "columns" },
-  { id: "gallery", label: "Gallery", icon: "gallery" },
 ];
 
 export function Toolbar(p: Props) {

@@ -11,6 +11,7 @@ interface Props {
   tracks: TrackItem[];
   selected: Set<string>;
   onSelect: (ids: Set<string>, anchor?: string) => void;
+  onMenu?: (t: TrackItem) => void;
   anchor: string | null;
   notation: Settings["keyNotation"];
   empty: string;
@@ -75,7 +76,7 @@ function Cell({ t, field, children, className }: { t: TrackItem; field: keyof Ta
   );
 }
 
-export function TrackTable({ tracks, selected, onSelect, anchor, notation, empty, flash, group = "none" }: Props) {
+export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notation, empty, flash, group = "none" }: Props) {
   const now = usePlayer();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "status", dir: 1 });
   const scroller = useRef<HTMLDivElement>(null);
@@ -163,6 +164,7 @@ export function TrackTable({ tracks, selected, onSelect, anchor, notation, empty
   }, [sorted, anchor, now.track]);
 
   const click = (e: MouseEvent, t: TrackItem, index: number) => {
+    if (e.button === 2 && selected.has(t.id)) return;
     if (e.shiftKey && anchor) {
       const a = sorted.findIndex((x) => x.id === anchor);
       const [from, to] = a < index ? [a, index] : [index, a];
@@ -234,6 +236,10 @@ export function TrackTable({ tracks, selected, onSelect, anchor, notation, empty
                 style={{ transform: `translateY(${at * rowHeight}px)` }}
                 onMouseDown={(e) => click(e, t, index)}
                 onDoubleClick={() => player.play(t)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onMenu?.(t);
+                }}
               >
                 <span className="cell cell--status">
                   {playing ? <Icon name={now.playing ? "volume" : "pause"} small label={now.playing ? "Playing" : "Paused"} /> : hasProblem(t) && !t.error ? <Icon name="alert" small label="Needs a look" /> : <StatusDot tone={st.tone} title={st.label} />}

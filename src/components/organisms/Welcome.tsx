@@ -33,7 +33,7 @@ export function Welcome({ volumes, recent, busy, error, platform, onOpen, onOpen
         <header className="welcome__hero" data-tauri-drag-region>
           <AppIcon size={96} className="welcome__icon" />
           <h1>Deckprep</h1>
-          <p>Get a USB stick ready for the CDJs. No rekordbox needed.</p>
+          <p>Get tracks ready for the CDJs. No rekordbox needed.</p>
         </header>
 
         <section className="welcome__group" aria-label="Open">

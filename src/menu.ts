@@ -17,7 +17,7 @@ export interface MenuActions {
   checkUpdates: () => void;
   help: (topic?: string) => void;
   tour: () => void;
-  view: (v: "icons" | "list" | "columns" | "gallery") => void;
+  view: (v: "icons" | "list") => void;
   find: () => void;
   inspector: () => void;
   back: () => void;
@@ -91,8 +91,6 @@ export async function installMacMenu(a: MenuActions) {
     items: [
       await item("as Icons", () => a.view("icons"), "CmdOrCtrl+1"),
       await item("as List", () => a.view("list"), "CmdOrCtrl+2"),
-      await item("as Columns", () => a.view("columns"), "CmdOrCtrl+3"),
-      await item("as Gallery", () => a.view("gallery"), "CmdOrCtrl+4"),
       await sep(),
       await item("Show or Hide Inspector", a.inspector, "Alt+CmdOrCtrl+I"),
       await sep(),

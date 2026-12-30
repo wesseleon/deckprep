@@ -18,6 +18,8 @@ unsafe extern "C" {
     fn dp_settings_update(json: *const c_char);
     fn dp_toolbar_install(window: *mut c_void);
     fn dp_toolbar_update(json: *const c_char);
+    fn dp_tour_show(json: *const c_char);
+    fn dp_inspector_update(json: *const c_char);
     fn dp_apple_ai_status() -> *mut c_char;
     fn dp_apple_ai_ask(prompt: *const c_char, token: u64, reply: Reply);
 }
@@ -72,6 +74,14 @@ pub fn settings_update(view: &serde_json::Value) {
 
 pub fn toolbar_install(ns_window: *mut c_void) {
     unsafe { dp_toolbar_install(ns_window) }
+}
+
+pub fn tour_show(view: &serde_json::Value) {
+    unsafe { dp_tour_show(cstr(&view.to_string()).as_ptr()) }
+}
+
+pub fn inspector_update(view: &serde_json::Value) {
+    unsafe { dp_inspector_update(cstr(&view.to_string()).as_ptr()) }
 }
 
 pub fn toolbar_update(state: &serde_json::Value) {

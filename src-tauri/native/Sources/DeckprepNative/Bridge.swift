@@ -63,3 +63,15 @@ public func dpToolbarUpdate(_ json: UnsafePointer<CChar>) {
     let v = decode(json)
     DispatchQueue.main.async { MainToolbar.shared.update(v) }
 }
+
+@_cdecl("dp_tour_show")
+public func dpTourShow(_ json: UnsafePointer<CChar>) {
+    let v = decode(json)
+    DispatchQueue.main.async { TourController.shared.show(v) }
+}
+
+@_cdecl("dp_inspector_update")
+public func dpInspectorUpdate(_ json: UnsafePointer<CChar>) {
+    let data = Data(String(cString: json).utf8)
+    DispatchQueue.main.async { InspectorController.shared.update(data) }
+}

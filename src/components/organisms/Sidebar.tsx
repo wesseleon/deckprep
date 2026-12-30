@@ -1,13 +1,18 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { LibraryView, Volume } from "../../api";
 import { folderTree, type Filter, type FolderNode } from "../../filters";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { popupMenu, revealLabel, type MenuEntry } from "../../contextMenu";
 import { Button, Icon, type IconName } from "../atoms";
+
+const platform = () => document.documentElement.dataset.platform ?? "linux";
+const reveal = (path: string): MenuEntry => ({ text: revealLabel(platform()), action: () => void revealItemInDir(path).catch(() => {}) });
 
 interface Props {
   volumes: Volume[];
   library: LibraryView | null;
   filter: Filter;
-  counts: Record<"all" | "process" | "pending" | "ready" | "problems", number>;
+  counts: Record<"all" | "process" | "pending" | "ready" | "problems" | "duplicates", number>;
   onFilter: (f: Filter) => void;
   onOpen: (path: string) => void;
   onOpenFolder: () => void;
@@ -15,10 +20,18 @@ interface Props {
   onRemovePlaylist: (id: string) => void;
 }
 
-function Item({ icon, label, count, active, onClick, tone, trailing, depth = 0, leading }: { icon: IconName; label: string; count?: number; active?: boolean; onClick: () => void; tone?: string; trailing?: ReactNode; depth?: number; leading?: ReactNode }) {
+function Item({ icon, label, count, active, onClick, tone, trailing, depth = 0, leading, menu }: { icon: IconName; label: string; count?: number; active?: boolean; onClick: () => void; tone?: string; trailing?: ReactNode; depth?: number; leading?: ReactNode; menu?: MenuEntry[] }) {
   return (
     <li>
-      <button type="button" className={active ? "sidebar__item sidebar__item--active" : "sidebar__item"} onClick={onClick} style={depth ? { paddingInlineStart: `calc(var(--sidebar-indent) * ${depth} + var(--space-4))` } : undefined}>
+      <button
+        type="button"
+        className={active ? "sidebar__item sidebar__item--active" : "sidebar__item"}
+        onClick={onClick}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (menu) popupMenu(menu).catch(() => {});
+        }}
+        style={depth ? { paddingInlineStart: `calc(var(--sidebar-indent) * ${depth} + var(--space-4))` } : undefined}>
         {leading}
         <span className={tone ? `sidebar__icon sidebar__icon--${tone}` : "sidebar__icon"}>
           <Icon name={icon} />
@@ -32,7 +45,7 @@ function Item({ icon, label, count, active, onClick, tone, trailing, depth = 0, 
 }
 
 /** A folder and, when opened, the folders inside it. */
-function FolderItem({ node, depth, filter, onFilter, open, toggle }: { node: FolderNode; depth: number; filter: Filter; onFilter: (f: Filter) => void; open: Set<string>; toggle: (p: string) => void }) {
+function FolderItem({ node, depth, filter, onFilter, open, toggle, root }: { node: FolderNode; depth: number; filter: Filter; onFilter: (f: Filter) => void; open: Set<string>; toggle: (p: string) => void; root: string | null }) {
   const expanded = open.has(node.path);
   return (
     <>
@@ -43,6 +56,11 @@ function FolderItem({ node, depth, filter, onFilter, open, toggle }: { node: Fol
         depth={depth}
         active={filter.kind === "folder" && filter.path === node.path}
         onClick={() => onFilter({ kind: "folder", path: node.path })}
+        menu={[
+          { text: "Show Tracks", action: () => onFilter({ kind: "folder", path: node.path }) },
+          ...(node.children.length ? [{ text: expanded ? "Collapse" : "Expand", action: () => toggle(node.path) }] : []),
+          ...(root ? ["-" as const, reveal(`${root}/${node.path}`)] : []),
+        ]}
         leading={
           node.children.length ? (
             <span
@@ -63,7 +81,7 @@ function FolderItem({ node, depth, filter, onFilter, open, toggle }: { node: Fol
           )
         }
       />
-      {expanded && node.children.map((c) => <FolderItem key={c.path} node={c} depth={depth + 1} filter={filter} onFilter={onFilter} open={open} toggle={toggle} />)}
+      {expanded && node.children.map((c) => <FolderItem key={c.path} node={c} depth={depth + 1} filter={filter} onFilter={onFilter} open={open} toggle={toggle} root={root} />)}
     </>
   );
 }
@@ -86,7 +104,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
         <h2 className="sidebar__heading">Devices</h2>
         <ul className="sidebar__list">
           {volumes.map((v) => (
-            <Item key={v.path} icon="drive" label={v.name} active={library?.root === v.path} onClick={() => onOpen(v.path)} tone={v.hasExport ? "accent" : undefined} />
+            <Item key={v.path} icon="drive" label={v.name} active={library?.root === v.path} onClick={() => onOpen(v.path)} tone={v.hasExport ? "accent" : undefined} menu={[{ text: "Open", action: () => onOpen(v.path) }, "-", reveal(v.path)]} />
           ))}
           <Item icon="folder" label="Open Folder…" onClick={onOpenFolder} />
         </ul>
@@ -100,6 +118,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
               <Item icon="edit" label="Changes to Write" count={counts.pending} active={is("pending")} onClick={() => onFilter({ kind: "pending" })} tone="orange" />
               <Item icon="check" label="Ready" count={counts.ready} active={is("ready")} onClick={() => onFilter({ kind: "ready" })} tone="green" />
               <Item icon="alert" label="Needs a Look" count={counts.problems} active={is("problems")} onClick={() => onFilter({ kind: "problems" })} tone="red" />
+              <Item icon="duplicate" label="Duplicates" count={counts.duplicates} active={is("duplicates")} onClick={() => onFilter({ kind: "duplicates" })} />
             </ul>
 
             {folders.length > 0 && (
@@ -107,7 +126,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
                 <h2 className="sidebar__heading">Folders</h2>
                 <ul className="sidebar__list">
                   {folders.map((f) => (
-                    <FolderItem key={f.path} node={f} depth={0} filter={filter} onFilter={onFilter} open={open} toggle={toggle} />
+                    <FolderItem key={f.path} node={f} depth={0} filter={filter} onFilter={onFilter} open={open} toggle={toggle} root={library.root} />
                   ))}
                 </ul>
               </>
@@ -126,6 +145,11 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
                   count={p.trackIds.length}
                   active={is("playlist", p.id)}
                   onClick={() => onFilter({ kind: "playlist", id: p.id })}
+                  menu={[
+                    { text: "Show Tracks", action: () => onFilter({ kind: "playlist", id: p.id }) },
+                    ...(p.url ? [{ text: "Open Original Playlist", action: () => void openUrl(p.url!).catch(() => {}) }] : []),
+                    ...(p.source !== "stick" && p.source !== "folder" ? ["-" as const, { text: "Remove Playlist", action: () => onRemovePlaylist(p.id) }] : []),
+                  ]}
                   trailing={
                     p.source !== "stick" && p.source !== "folder" ? (
                       <span

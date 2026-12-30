@@ -43,9 +43,10 @@
   --brand-mark-ink: #fff;
   --apple-ai-bg: #000;
   --gemini-bg: #fff;
-  --gemini-1: #4285f4;
-  --gemini-2: #9b72cb;
-  --gemini-3: #d96570;
+  --gemini-blue: #3186ff;
+  --gemini-green: #08b962;
+  --gemini-red: #f94543;
+  --gemini-yellow: #fabc12;
   --apple-ai-gradient: conic-gradient(from 200deg, #ff9f0a, #ff375f, #bf5af2, #0a84ff, #64d2ff, #ff9f0a);
   --icon-size: 16px;
   --icon-size-small: 12px;
@@ -62,10 +63,6 @@
   --native-toolbar-height: 52px;
   --tile-size: 148px;
   --play-badge: 28px;
-  --column-width: 240px;
-  --gallery-art: 640px;
-  --gallery-thumb: 52px;
-  --radius-xs: 3px;
   --player-height: 56px;
   --player-button: 30px;
   --icon-size-large: 20px;
@@ -550,9 +547,6 @@
   --form-label-width: 96px;
   --form-reveal: 18px;
   --list-inset: 10px;
-  --col-row-height: 26px;
-  --col-icon: 18px;
-  --col-chevron: 10px;
   --tile-art-radius: 10px;
   --tile-label-radius: 5px;
   --tile-label-line: 1.35;
