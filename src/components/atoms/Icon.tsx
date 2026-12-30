@@ -4,6 +4,8 @@ import { useSystemIcon } from "../../systemIcons";
 
 const PATHS = {
   drive: "M2.5 9.5h11v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM3.5 9.5l1.5-6h6l1.5 6M11 11.5h.01",
+  tag: "M2.5 2.5h5l6 6-5 5-6-6zM5.25 5.25h.01",
+  metronome: "M6 2h4l3 12H3zM8 10l3.5-6M5 11h6",
   folderFill: "M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z",
   folder: "M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z",
   music: "M6 12V3.5l7-1.5V10.5M6 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM13 10.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",

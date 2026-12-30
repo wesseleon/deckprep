@@ -7,6 +7,8 @@ type Native = { sf?: string; fluent?: string; gtk?: string };
 
 export const SYSTEM: Record<string, Native> = {
   drive: { sf: "externaldrive", fluent: "\uE88E", gtk: "drive-removable-media-symbolic" },
+  tag: { sf: "tag", fluent: "\uE8EC", gtk: "tag-symbolic" },
+  metronome: { sf: "metronome", fluent: "\uE916", gtk: "audio-x-generic-symbolic" },
   folderFill: { sf: "folder.fill", fluent: "\uE8D5", gtk: "folder-symbolic" },
   folder: { sf: "folder", fluent: "\uE8B7", gtk: "folder-symbolic" },
   music: { sf: "music.note", fluent: "\uEC4F", gtk: "audio-x-generic-symbolic" },

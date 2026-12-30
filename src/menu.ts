@@ -16,6 +16,7 @@ export interface MenuActions {
   lookup: () => void;
   checkUpdates: () => void;
   help: (topic?: string) => void;
+  tour: () => void;
   view: (v: "icons" | "list" | "columns" | "gallery") => void;
   find: () => void;
   inspector: () => void;
@@ -109,6 +110,7 @@ export async function installMacMenu(a: MenuActions) {
     text: "Help",
     items: [
       await item("Deckprep Help", () => a.help("start"), "CmdOrCtrl+?"),
+      await item("Welcome Tour", () => a.tour()),
       await item("Supported Players", () => a.help("players")),
       await item("Keyboard Shortcuts", () => a.help("shortcuts")),
       await sep(),

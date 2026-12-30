@@ -11,3 +11,4 @@ export * from "./Toasts";
 export * from "./HelpWindow";
 export * from "./DropZone";
 export * from "./TrackViews";
+export * from "./Onboarding";

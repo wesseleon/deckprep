@@ -9,3 +9,4 @@ export * from "./Switch";
 export * from "./Popup";
 export * from "./AppIcon";
 export * from "./Mark";
+export * from "./BrandMark";

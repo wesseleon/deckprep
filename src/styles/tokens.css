@@ -28,6 +28,25 @@
   --cover-size: 132px;
   --dialog-width: 560px;
   --dialog-wide: 720px;
+  /* First-run tour */
+  --onboard-width: 600px;
+  --onboard-min-height: 560px;
+  --onboard-feature-icon: 36px;
+  --onboard-feature-glyph: 28px;
+  --onboard-done-icon: 64px;
+  --onboard-dot: 7px;
+  --brand-mark: 28px;
+  --brand-mark-large: 40px;
+  --brand-mark-radius: 7px;
+  --brand-mark-radius-large: 10px;
+  --provider-min: 120px;
+  --brand-mark-ink: #fff;
+  --apple-ai-bg: #000;
+  --gemini-bg: #fff;
+  --gemini-1: #4285f4;
+  --gemini-2: #9b72cb;
+  --gemini-3: #d96570;
+  --apple-ai-gradient: conic-gradient(from 200deg, #ff9f0a, #ff375f, #bf5af2, #0a84ff, #64d2ff, #ff9f0a);
   --icon-size: 16px;
   --icon-size-small: 12px;
   --icon-stroke: 1.4;

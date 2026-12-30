@@ -14,11 +14,12 @@ interface Props {
   platform: string;
   onOpen: (path: string) => void;
   onOpenFolder: () => void;
+  onTour: () => void;
 }
 
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
-export function Welcome({ volumes, recent, busy, error, platform, onOpen, onOpenFolder }: Props) {
+export function Welcome({ volumes, recent, busy, error, platform, onOpen, onOpenFolder, onTour }: Props) {
   const [opening, setOpening] = useState<string | null>(null);
   const open = (p: string) => {
     setOpening(p);
@@ -78,6 +79,10 @@ export function Welcome({ volumes, recent, busy, error, platform, onOpen, onOpen
 
       <footer className="welcome__footer">
         <span>
+          <button type="button" className="link" onClick={onTour}>
+            Take the Tour
+          </button>
+          {"  ·  "}
           <button type="button" className="link" onClick={() => api.openHelp("start")}>
             How it works
           </button>

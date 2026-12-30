@@ -10,6 +10,7 @@ import { api, onSettingsChanged, onSettingsPane, type OutputFormat, type SecretN
 import { Badge, Button, Icon, Popup, Switch, TextField, type IconName } from "../atoms";
 import { PrefGroup, PrefRow } from "../molecules";
 import { Toasts } from "./Toasts";
+import { AI } from "../../ai";
 
 export type Pane = "general" | "output" | "analysis" | "services" | "ai" | "privacy" | "updates";
 
@@ -52,18 +53,7 @@ function Secret({ name, title, description, has, placeholder }: { name: SecretNa
   );
 }
 
-/** The AIs Fix Names can use. Windows' own AI runs through Foundry Local, which speaks the OpenAI API. */
-const AI: { id: string; name: string; secret?: SecretName; model: string; url: string; server?: boolean; note: string; placeholder?: string; only?: string }[] = [
-  { id: "claude", name: "Claude", secret: "anthropicApiKey", model: "claude-opus-5-6", url: "", placeholder: "sk-ant-…", note: "Key from platform.claude.com. Claude Opus 5.6 needs 30-day data retention; use claude-opus-5-5 under zero data retention." },
-  { id: "openai", name: "ChatGPT", secret: "openaiApiKey", model: "gpt-5", url: "https://api.openai.com/v1", note: "Key from platform.openai.com." },
-  { id: "gemini", name: "Gemini", secret: "geminiApiKey", model: "gemini-2.5-flash", url: "https://generativelanguage.googleapis.com/v1beta/openai", note: "Key from aistudio.google.com." },
-  { id: "mistral", name: "Mistral", secret: "mistralApiKey", model: "mistral-medium-latest", url: "https://api.mistral.ai/v1", note: "Key from console.mistral.ai, the same one Mistral Vibe uses." },
-  { id: "foundry", name: "Windows AI (Foundry Local)", model: "phi-4-mini", url: "http://localhost:5273/v1", server: true, only: "windows", note: "Runs on this PC. Install Foundry Local (winget install Microsoft.FoundryLocal), then run “foundry model run phi-4-mini”. “foundry service status” shows the address." },
-  { id: "ollama", name: "Ollama (on this computer)", model: "llama3.2", url: "http://localhost:11434/v1", server: true, note: "Runs on this computer. Nothing leaves it." },
-  { id: "lmstudio", name: "LM Studio (on this computer)", model: "", url: "http://localhost:1234/v1", server: true, note: "Start the server in LM Studio’s Developer tab. Nothing leaves your computer." },
-  { id: "omlx", name: "oMLX (on this Mac)", secret: "omlxApiKey", model: "", url: "http://127.0.0.1:8000/v1", server: true, only: "macos", note: "Runs on this Mac with MLX. The key is in oMLX’s settings; the model is the name oMLX lists. Nothing leaves your computer." },
-  { id: "custom", name: "Other (OpenAI-compatible)", secret: "customApiKey", model: "", url: "", server: true, note: "Any server that speaks the OpenAI chat API, such as OpenRouter, Groq or a local agent." },
-];
+
 
 const size = (b: number) => (b < 1e6 ? `${Math.round(b / 1e3)} KB` : `${(b / 1e6).toFixed(1)} MB`);
 
@@ -398,7 +388,7 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
           )}
 
           {pane === "ai" && (() => {
-            const prov = AI.find((a) => a.id === s.aiProvider) ?? AI[0];
+            const prov = AI.find((a) => a.id === s.aiProvider && (!a.only || a.only === platform)) ?? AI.find((a) => !a.only || a.only === platform)!;
             return (
               <PrefGroup title="AI for Fix Names" footer={`${prov.note} Optional: tempo, key and matching work without it. Fix Names sends file names and tags, never audio.`}>
                 <PrefRow title="Provider">
@@ -407,7 +397,7 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                     value={prov.id}
                     options={AI.filter((a) => !a.only || a.only === platform).map((a) => ({ value: a.id, label: a.name }))}
                     onChange={(v) => {
-                      const n = AI.find((a) => a.id === v) ?? AI[0];
+                      const n = AI.find((a) => a.id === v)!;
                       const next = { ...s, aiProvider: n.id, aiModel: n.model, aiBaseUrl: n.url };
                       setView({ ...view, settings: next });
                       api.saveSettings(next).catch(console.error);

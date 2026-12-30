@@ -7,7 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, needOf, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
 import { folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
 import { installMacMenu, type MenuActions } from "./menu";
-import { ApplyDialog, DropZone, ImportDialog, Inspector, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackColumns, TrackGallery, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
+import { ApplyDialog, DropZone, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackColumns, TrackGallery, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
 import { player } from "./player";
 import { useStatus, n, toast } from "./feedback";
 import { listen } from "@tauri-apps/api/event";
@@ -31,6 +31,7 @@ const FILTER_TITLE: Record<string, string> = {
 
 export default function App({ platform = "linux" }: { platform?: string }) {
   const [settings, setSettings] = useState<SettingsView | null>(null);
+  const [touring, setTouring] = useState(() => !localStorage.getItem(ONBOARDED_KEY));
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [library, setLibrary] = useState<LibraryView | null>(null);
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
@@ -323,6 +324,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     lookup: () => library && lookup(),
     checkUpdates: () => checkUpdates(false),
     help: (topic?: string) => api.openHelp(topic),
+    tour: () => setTouring(true),
     view: (v) => setView(v),
     inspector: () => library && toggleInspector(),
     find: () => library && (native ? api.nativeToolbar({ focusSearch: true }) : document.querySelector<HTMLInputElement>(".toolbar input[type=search]")?.focus()),
@@ -341,6 +343,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       lookup: call("lookup"),
       checkUpdates: call("checkUpdates"),
       help: (topic?: string) => actions.current?.help(topic),
+      tour: call("tour"),
       view: (v) => actions.current?.view(v),
       find: call("find"),
       inspector: call("inspector"),
@@ -435,7 +438,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   return (
     <div className={library ? "app" : "app app--welcome"}>
       {!library ? (
-        <Welcome platform={platform} volumes={volumes} recent={s?.recent ?? []} busy={!!busy} error={error} onOpen={openLibrary} onOpenFolder={openFolder} />
+        <Welcome platform={platform} volumes={volumes} recent={s?.recent ?? []} busy={!!busy} error={error} onOpen={openLibrary} onOpenFolder={openFolder} onTour={() => setTouring(true)} />
       ) : (
         <>
           <Sidebar
@@ -528,6 +531,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
         </>
       )}
 
+      {touring && <Onboarding view={settings} platform={platform} onDone={() => setTouring(false)} />}
       <Toasts />
       {dragging && <DropZone />}
       {importing && <ImportDialog onImport={importPlaylist} onClose={() => setImporting(false)} />}
