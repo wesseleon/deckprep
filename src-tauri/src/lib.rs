@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "macos")]
 mod native;
+mod plan;
 mod settings;
 mod volumes;
 
@@ -20,6 +21,8 @@ struct Library {
     root: Option<PathBuf>,
     tracks: Vec<TrackItem>,
     playlists: Vec<Playlist>,
+    /// Sets, gigs and smart crates for this library.
+    planner: deckprep_core::planner::Planner,
 }
 
 struct AppState {
@@ -638,11 +641,15 @@ async fn open_library(app: AppHandle, path: String) -> Result<LibraryView, Strin
     // Keep imported playlists when the same library is reopened.
     let same = lib.root.as_ref() == Some(&scan.root);
     if same {
-        playlists.extend(lib.playlists.iter().filter(|p| p.source != "stick").cloned());
+        let kept: Vec<Playlist> = lib.playlists.iter().filter(|p| p.source != "stick").cloned().collect();
+        // Once applied, an imported playlist or gig crate is also on the stick: show it once.
+        playlists.retain(|s| !kept.iter().any(|k| k.name == s.name));
+        playlists.extend(kept);
     }
     let mut tracks = scan.tracks;
     export::mark_conversions(&mut tracks, &state.settings.lock().unwrap().output);
-    *lib = Library { root: Some(scan.root), tracks, playlists };
+    let planner = deckprep_core::planner::load_for(&settings::cache_dir(), &scan.root);
+    *lib = Library { root: Some(scan.root), tracks, playlists, planner };
     Ok(view(&lib))
 }
 
@@ -1080,10 +1087,17 @@ async fn ai_names(app: AppHandle, ids: Vec<String>) -> Result<Vec<TrackItem>, St
 async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
     let state = app.state::<AppState>();
     let opts = state.settings.lock().unwrap().export_options();
-    let (root, mut tracks, playlists) = {
+    let (root, mut tracks, mut playlists, planner) = {
         let lib = state.library.lock().unwrap();
-        (lib.root.clone().ok_or("Open a stick or folder first")?, lib.tracks.clone(), lib.playlists.clone())
+        (lib.root.clone().ok_or("Open a stick or folder first")?, lib.tracks.clone(), lib.playlists.clone(), lib.planner.clone())
     };
+    // Smart crates go onto the stick as playlists of the tracks they hold now.
+    for c in &planner.crates {
+        let ids = plan::crate_ids(c, &tracks);
+        if !ids.is_empty() && !playlists.iter().any(|p| p.name == c.name) {
+            playlists.push(Playlist { id: format!("smart:{}", c.id), name: c.name.clone(), source: "smart".into(), url: None, track_ids: ids, missing: vec![] });
+        }
+    }
     let cache = settings::cache_dir();
     let app2 = app.clone();
     let root2 = root.clone();
@@ -1092,6 +1106,10 @@ async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
     })
     .await
     .map_err(|e| e.to_string())??;
+    // Sets, gigs and crates travel with the stick.
+    if planner != Default::default() {
+        let _ = deckprep_core::planner::save(&deckprep_core::planner::stick_file(&root), &planner);
+    }
     // Read the result back, so every status reflects what's on the stick now.
     let _ = open_library(app.clone(), root.to_string_lossy().to_string()).await;
     Ok(report)
@@ -1125,6 +1143,13 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            plan::mix_points,
+            plan::get_planner,
+            plan::save_planner,
+            plan::plan_chapters,
+            plan::crate_tracks,
+            plan::make_playlist,
+            plan::export_crate,
             get_settings,
             save_settings,
             set_secret,

@@ -390,7 +390,7 @@ function RowCell({ column, t, notation, playing, status, onFavorite }: { column:
 }
 
 /** The key's Camelot number picks its colour, so keys that mix well look alike. */
-function keyChipStyle(camelot: string): CSSProperties {
+export function keyChipStyle(camelot: string): CSSProperties {
   const n = parseInt(camelot, 10);
   return n >= 1 && n <= 12 ? ({ "--key-chip": `var(--key-${n})` } as CSSProperties) : {};
 }

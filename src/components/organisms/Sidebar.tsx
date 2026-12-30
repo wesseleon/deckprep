@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode, type CSSProperties } from "react";
-import type { LibraryView, Volume } from "../../api";
+import type { LibraryView, Planner, Volume } from "../../api";
 import { folderTree, type Filter, type FolderNode } from "../../filters";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { popupMenu, revealLabel, type MenuEntry } from "../../contextMenu";
@@ -19,7 +19,14 @@ interface Props {
   onImport: () => void;
   onRemovePlaylist: (id: string) => void;
   onPlaySet: (id: string) => void;
+  planner: Planner | null;
+  onNew: (kind: PlanKind) => void;
+  onDelete: (kind: PlanKind, id: string) => void;
+  onMakeCrate: (kind: PlanKind, id: string) => void;
+  onPlayIds: (ids: string[]) => void;
 }
+
+export type PlanKind = "set" | "gig" | "crate";
 
 function Item({ icon, label, count, active, onClick, tone, trailing, depth = 0, leading, menu }: { icon: IconName; label: string; count?: number; active?: boolean; onClick: () => void; tone?: string; trailing?: ReactNode; depth?: number; leading?: ReactNode; menu?: MenuEntry[] }) {
   return (
@@ -85,7 +92,7 @@ function FolderItem({ node, depth, filter, onFilter, open, toggle, root }: { nod
   );
 }
 
-const SOURCE_ICON: Record<string, IconName> = { spotify: "spotify", soundcloud: "cloud", deezer: "list", stick: "list", folder: "folder" };
+const SOURCE_ICON: Record<string, IconName> = { spotify: "spotify", soundcloud: "cloud", deezer: "list", stick: "list", folder: "folder", gig: "gig", smart: "smart" };
 
 const COLLAPSED_KEY = "sidebar-collapsed";
 
@@ -120,7 +127,7 @@ function Section({ title, collapsed, onToggle, action, children }: { title: stri
   );
 }
 
-export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, onOpenFolder, onImport, onRemovePlaylist, onPlaySet }: Props) {
+export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, onOpenFolder, onImport, onRemovePlaylist, onPlaySet, planner, onNew, onDelete, onMakeCrate, onPlayIds }: Props) {
   const folders = useMemo(() => (library ? folderTree(library.tracks) : []), [library]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (p: string) => setOpen((o) => {
@@ -130,7 +137,11 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
   });
   const [collapsed, flip] = useCollapsed();
   const sec = (title: string) => ({ title, collapsed: collapsed.has(title), onToggle: () => flip(title) });
-  const is = (k: Filter["kind"], id?: string) => filter.kind === k && (k !== "playlist" || (filter.kind === "playlist" && filter.id === id));
+  const is = (k: Filter["kind"], id?: string) => filter.kind === k && (id === undefined || ("id" in filter && filter.id === id));
+  // A smart crate is also a playlist on the stick once applied: list it once, as the crate.
+  const crateNames = new Set(planner?.crates.map((c) => c.name) ?? []);
+  const playlists = library?.playlists.filter((p) => !(p.source === "stick" && crateNames.has(p.name))) ?? [];
+  const newMenu = (entries: MenuEntry[]) => () => void popupMenu(entries).catch(() => {});
   return (
     <nav className="sidebar" aria-label="Library">
       <div className="sidebar__drag" data-tauri-drag-region />
@@ -172,9 +183,68 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
               </>
             )}
 
-            <Section {...sec("Playlists")} action={<Button variant="plain" icon="plus" onClick={onImport} title="Import a playlist, or a rekordbox, Traktor or Serato library" aria-label="Import" />}>
+            <Section {...sec("Sets & Gigs")} action={<Button variant="plain" icon="plus" onClick={newMenu([{ text: "New Set", action: () => onNew("set") }, { text: "New Gig", action: () => onNew("gig") }])} title="New set or gig" aria-label="New set or gig" />}>
             <ul className="sidebar__list">
-              {library.playlists.map((p) => (
+              {planner?.gigs.map((g) => (
+                <Item
+                  key={g.id}
+                  icon="gig"
+                  label={g.name}
+                  active={is("gig", g.id)}
+                  onClick={() => onFilter({ kind: "gig", id: g.id })}
+                  menu={[
+                    { text: "Show Gig", action: () => onFilter({ kind: "gig", id: g.id }) },
+                    { text: "Make Gig Crate", enabled: g.setIds.length > 0, action: () => onMakeCrate("gig", g.id) },
+                    "-",
+                    { text: "Delete Gig…", action: () => onDelete("gig", g.id) },
+                  ]}
+                />
+              ))}
+              {planner?.sets.map((st) => {
+                const ids = st.chapters.flatMap((c) => c.trackIds);
+                return (
+                  <Item
+                    key={st.id}
+                    icon="set"
+                    label={st.name}
+                    count={ids.length}
+                    active={is("set", st.id)}
+                    onClick={() => onFilter({ kind: "set", id: st.id })}
+                    menu={[
+                      { text: "Show Set", action: () => onFilter({ kind: "set", id: st.id }) },
+                      { text: "Play Set", enabled: ids.length > 0, action: () => onPlayIds(ids) },
+                      { text: "Make Crate on the Stick", enabled: ids.length > 0, action: () => onMakeCrate("set", st.id) },
+                      "-",
+                      { text: "Delete Set…", action: () => onDelete("set", st.id) },
+                    ]}
+                  />
+                );
+              })}
+              {planner && planner.sets.length + planner.gigs.length === 0 && <li className="sidebar__empty">Plan a night in chapters, or a gig with its slot.</li>}
+            </ul>
+            </Section>
+
+            <Section
+              {...sec("Playlists")}
+              action={<Button variant="plain" icon="plus" onClick={newMenu([{ text: "New Smart Crate", action: () => onNew("crate") }, "-", { text: "Import…", action: onImport }])} title="New smart crate, or import a playlist or library" aria-label="New smart crate or import" />}
+            >
+            <ul className="sidebar__list">
+              {planner?.crates.map((c) => (
+                <Item
+                  key={c.id}
+                  icon="smart"
+                  label={c.name}
+                  active={is("crate", c.id)}
+                  onClick={() => onFilter({ kind: "crate", id: c.id })}
+                  menu={[
+                    { text: "Show Tracks", action: () => onFilter({ kind: "crate", id: c.id }) },
+                    { text: "Make Crate", action: () => onMakeCrate("crate", c.id) },
+                    "-",
+                    { text: "Delete Smart Crate…", action: () => onDelete("crate", c.id) },
+                  ]}
+                />
+              ))}
+              {playlists.map((p) => (
                 <Item
                   key={p.id}
                   icon={SOURCE_ICON[p.source] ?? "list"}
@@ -206,7 +276,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
                   }
                 />
               ))}
-              {library.playlists.length === 0 && <li className="sidebar__empty">Import from Spotify, Deezer, SoundCloud, rekordbox, Traktor or Serato.</li>}
+              {playlists.length === 0 && !planner?.crates.length && <li className="sidebar__empty">Import from Spotify, Deezer, SoundCloud, rekordbox, Traktor or Serato.</li>}
             </ul>
             </Section>
           </>

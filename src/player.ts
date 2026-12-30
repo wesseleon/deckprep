@@ -83,6 +83,10 @@ export const player = {
     set({ track: t, time: 0, duration: t.info.duration, error: null });
     audio.play().catch(() => {});
   },
+  /** Pauses without letting go of the track, as when the mix preview starts. */
+  pause() {
+    audio.pause();
+  },
   toggle() {
     if (!state.track) return;
     audio.paused ? audio.play().catch(() => {}) : audio.pause();

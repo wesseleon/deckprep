@@ -28,6 +28,11 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
 - **Clean up names.** Evens out genre spellings ("deep-house", "Deep House ") and artist names ("KINGS OF TOMORROW", "ft." and "feat."). Changes show up for review like any other.
 - **Import from rekordbox, Traktor and Serato.** Choose File → Import (or + next to Playlists), then *DJ App*. Deckprep finds Traktor's `collection.nml` and Serato's `_Serato_` folder on its own; for rekordbox, export its collection as XML first. Missing tags, hot cues, five-star ratings (as favourites) and playlists come across, for review before Apply.
 - **Play a set.** Right-click a playlist and choose *Play Set*: its tracks play in order, each from its first cue.
+- **Mix points.** Between every two tracks of a set, Deckprep finds where B comes in, where the bass swaps and where A leaves, on 8-, 16- and 32-bar phrases from the beat grid and each track's bass and energy. Choose *Blend* (32 bars), *Rolling* (16 bars with a bass swap) or *Drop Swap* (a cut on the phrase); it suggests one from the keys and tempos. Drum & bass goes drop to drop, with a double drop if you like, and half or double time is matched (87 into 174).
+- **DJ Tutor.** Open a handover in a set for the moves, step by step: "Set B's tempo to −1.6%", "Start B at 1:22", "Swap the bass at 1:30", "A is out at 1:38". *Play Mix* plays both decks with the fader and bass EQ moves, on repeat if you like, so you hear the transition before you try it.
+- **Sets in chapters.** Build a night of up to 8 hours from chapters (Warm-Up, Opening, Build, Peak Time, After the Peak, Closing, Sunrise, Back to Back), each with its own energy curve. *Plan Tracks* fills them from the library by energy, tempo and key, timed to the minute with the real track lengths and mix points. A chart shows the planned energy against the tracks.
+- **Gigs.** A gig has a venue, date, start time and slot length, and the sets you'll play there. Deckprep says whether they fill the slot ("12 min short of the 2 h slot") and gives every track its clock time. *Make Gig Crate* puts all of it in one playlist on the stick, or exports it for rekordbox (XML), Traktor (NML) or Serato (a crate).
+- **Smart crates.** Saved rules (genre, tempo, energy, key and the keys that mix with it, year, date added, favourites) that update as the library changes, like a smart folder. They go onto the stick as playlists with Apply. Sets, gigs and smart crates are saved in `PIONEER/DECKPREP/planner.json` on the stick, so they travel with it.
 - **Details and covers.** Matches come from Deezer and Apple Music (no account needed). Spotify and SoundCloud playlists, or a pasted tracklist, can be imported to match your files to the right releases.
 - **One file format.** Optionally converts everything to FLAC, AIFF, WAV or MP3 at a bit depth and sample rate you choose. MP3 and AAC files are left alone unless you ask, since converting them only makes them bigger.
 - **Review first.** Every change shows the old value next to it; nothing is written until you press Apply. The stick's previous library is backed up in `PIONEER/DECKPREP/`.
@@ -48,6 +53,8 @@ Almost everything works without AI, without an account and offline (apart from l
 | Details and covers from Deezer and Apple Music | |
 | Importing Spotify and SoundCloud playlists or a pasted tracklist | |
 | Importing rekordbox, Traktor and Serato libraries | |
+| Mix points, the DJ Tutor and its preview | |
+| Sets, gigs, smart crates, and crates for rekordbox, Traktor and Serato | |
 | Converting formats | |
 
 For *Fix Names* you choose where the AI runs, in Settings → AI:
@@ -62,8 +69,9 @@ For *Fix Names* you choose where the AI runs, in Settings → AI:
 3. **Check the details.** Select a track to see it in the inspector. Press **Find Info** for covers and tags from Deezer and Apple Music, or pick a match by hand. Messy names? **Fix Names** (needs AI) or **Clean Up Names** (in Stats, no AI).
 4. **Look at the problems.** *Needs a Look* and *Quality Check* in the sidebar list what's missing or wrong, each with a reason.
 5. **Mark favourites.** Click the heart in the list or the inspector. Coming from another app? File → Import brings your rekordbox, Traktor or Serato cues, ratings and playlists along.
-6. **Apply.** Press **Apply** and check the summary. Deckprep writes the tags, covers, analysis and playlists, and keeps a backup of the old library.
-7. **Play.** Eject the stick and put it in the player. Your tracks show with waveforms, BPM, key and covers, and favourites are in *Favourites*.
+6. **Plan a night.** Press + next to *Sets & Gigs* for a new set, choose its chapters, then **Plan Tracks**. Click the line between two tracks for the DJ Tutor and **Play Mix**. Add the set to a gig to check it fills the slot.
+7. **Apply.** Press **Apply** and check the summary. Deckprep writes the tags, covers, analysis and playlists, and keeps a backup of the old library.
+8. **Play.** Eject the stick and put it in the player. Your tracks show with waveforms, BPM, key and covers, and favourites are in *Favourites*.
 
 The screenshots use a demo library of made-up tracks. To make it yourself: `cargo run --release -p deckprep-core --example demo_library -- ~/Music/Deckprep\ Demo`.
 

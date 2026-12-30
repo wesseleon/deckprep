@@ -1,7 +1,7 @@
 import { needOf, type LibraryView, type TrackItem } from "./api";
 import { qualityIssues } from "./quality";
 
-export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "quality" | "stats" | "noGenre" | "noCover" } | { kind: "playlist"; id: string } | { kind: "folder"; path: string };
+export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "quality" | "stats" | "noGenre" | "noCover" } | { kind: "playlist" | "set" | "gig" | "crate"; id: string } | { kind: "folder"; path: string };
 
 /** A track's folder, as "A/B" with forward slashes and no leading slash. */
 export const folderOf = (t: TrackItem) => t.folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -88,6 +88,11 @@ export function matches(t: TrackItem, f: Filter, lib: LibraryView): boolean {
       return true;
     case "playlist":
       return lib.playlists.find((p) => p.id === f.id)?.trackIds.includes(t.id) ?? false;
+    // Sets, gigs and smart crates come from the planner: App works these out.
+    case "set":
+    case "gig":
+    case "crate":
+      return false;
     case "folder": {
       const d = folderOf(t);
       return d === f.path || d.startsWith(f.path + "/");

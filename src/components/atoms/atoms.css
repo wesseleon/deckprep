@@ -287,6 +287,11 @@
   font-size: var(--text-md);
   text-align: right;
 }
+/* Inline, after a label (a rule, a chapter): the value starts where the control does. */
+.popup--leading select {
+  padding-inline-start: 0;
+  text-align: start;
+}
 .popup__chevron {
   position: absolute;
   right: var(--space-2);

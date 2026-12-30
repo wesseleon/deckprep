@@ -11,7 +11,7 @@ export function Popup<T extends string>({ value, options, onChange, label, disab
     <span className={className ? `popup ${className}` : "popup"}>
       <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as T)}>
         {options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} disabled={o.disabled}>
             {o.label}
           </option>
         ))}

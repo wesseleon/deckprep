@@ -1,6 +1,6 @@
 // Development only: a stand-in for the Rust side so the interface can be
 // opened in a plain browser (npm run dev). Never part of a release build.
-import type { LibraryView, SettingsView, Tags, TrackItem } from "../api";
+import type { Chapter, Handover, LibraryView, Planner, SettingsView, SmartCrate, Tags, TrackItem } from "../api";
 
 const tags = (t: Partial<Tags>): Tags => ({
   title: "", artist: "", albumArtist: "", album: "", trackNumber: null, discNumber: null, genre: "", year: null,
@@ -26,7 +26,7 @@ function track(i: number): TrackItem {
     fileName: `${String(i).padStart(2, "0")} ${artist} - ${title}.mp3`, folder: i % 2 ? "Groovy" : "House", status,
     info: { duration: 200 + i * 7, bitrate: 320, sampleRate: 44100, bitDepth: 16, size: 9_000_000 + i * 1000, format: i % 5 === 0 ? "flac" : "mp3", lossless: i % 5 === 0 },
     current, proposed: status === "ready" && i % 2 ? current : proposed, currentArt: null, proposedArt: null,
-    analysis: status === "ready" ? null : { bpm, gridStart: 0.112, key, beatConfidence: 0.8, keyConfidence: 0.3, lufs: -8.4, energy: 7, duration: 200 },
+    analysis: { bpm, gridStart: 0.112, key, beatConfidence: 0.8, keyConfidence: 0.3, lufs: -8.4, energy: 2 + ((i * 3) % 8), duration: 200 + i * 7 },
     favorite: i % 5 === 1, currentFavorite: i % 5 === 1,
     candidates: i % 3 === 0 ? [{ source: "deezer", tags: proposed, duration: 200, artworkUrl: null, score: 0.93, url: null }, { source: "itunes", tags: proposed, duration: 201, artworkUrl: null, score: 0.74, url: null }] : [],
     pdbId: status === "new" ? null : i, fixExtension: i === 5 ? "m4a" : null, convertTo: i % 5 === 0 ? "FLAC 16-bit 44.1 kHz" : null, skip: i === 9, error: i === 11 ? "Couldn't decode: unexpected end of file" : null,
@@ -98,6 +98,74 @@ const handlers: Record<string, (a: Record<string, unknown>) => unknown> = {
     return { ...t };
   },
 };
+
+const ids = library.tracks.map((t) => t.id);
+const planner: Planner = {
+  sets: [
+    {
+      id: "s1",
+      name: "Friday Night",
+      chapters: [
+        { kind: "warmUp", minutes: 30, trackIds: ids.slice(1, 8) },
+        { kind: "build", minutes: 30, trackIds: ids.slice(8, 15) },
+        { kind: "peak", minutes: 45, trackIds: ids.slice(15, 25) },
+      ],
+      styles: [],
+    },
+    { id: "s2", name: "Sunrise", chapters: [{ kind: "sunrise", minutes: 60, trackIds: [] }], styles: [] },
+  ],
+  gigs: [{ id: "g1", name: "De Marktkantine", venue: "Amsterdam", date: "2027-01-08", start: "23:00", slotMinutes: 120, setIds: ["s1"] }],
+  crates: [{ id: "c1", name: "Warm House", genres: ["House"], bpmMin: 118, bpmMax: 124, energyMin: 0, energyMax: 0, keys: [], keyNeighbours: false, yearMin: 0, yearMax: 0, addedDays: 0, favourites: false }],
+};
+const byId = new Map(library.tracks.map((t) => [t.id, t]));
+const bpmOf = (t: TrackItem) => t.proposed.bpm ?? t.analysis?.bpm ?? 120;
+Object.assign(handlers, {
+  get_planner: () => planner,
+  save_planner: (a: Record<string, unknown>) => void Object.assign(planner, a.planner),
+  plan_chapters: (a: Record<string, unknown>) => {
+    let k = 30;
+    return (a.chapters as Chapter[]).map((c) => ({ ...c, trackIds: c.trackIds.length ? c.trackIds : ids.slice(k, (k += Math.round(c.minutes / 4))) }));
+  },
+  crate_tracks: (a: Record<string, unknown>) => {
+    const c = a.filter as SmartCrate;
+    return library.tracks.filter((t) => (!c.genres.length || c.genres.includes(t.proposed.genre)) && (!c.bpmMin || bpmOf(t) >= c.bpmMin) && (!c.bpmMax || bpmOf(t) <= c.bpmMax)).map((t) => t.id);
+  },
+  make_playlist: (a: Record<string, unknown>) => {
+    const pl = { id: `gig:${a.id}`, name: String(a.name), source: "gig" as const, url: null, trackIds: a.ids as string[], missing: [] };
+    library.playlists = [...library.playlists.filter((p) => p.id !== pl.id), pl];
+    return pl;
+  },
+  export_crate: (a: Record<string, unknown>) => String(a.path),
+  mix_points: (a: Record<string, unknown>): Handover[] => {
+    const list = a.ids as string[];
+    const styles = new Map(a.styles as [string, Handover["suggested"]][]);
+    return list.slice(1).map((to, i) => {
+      const from = list[i];
+      const A = byId.get(from)!, B = byId.get(to)!;
+      const bar = 240 / bpmOf(A);
+      const style = styles.get(`${from}>${to}`) ?? (i % 3 === 0 ? "blend" : i % 3 === 1 ? "rolling" : "dropSwap");
+      const bars = style === "blend" ? 32 : style === "rolling" ? 16 : 8;
+      const aStart = A.info.duration - 40 * bar;
+      const pitch = (bpmOf(A) / bpmOf(B) - 1) * 100;
+      const swap = aStart + (bars / 2) * bar;
+      const aEnd = aStart + bars * bar;
+      const keyMatch = A.proposed.key === B.proposed.key ? 3 : i % 4 === 3 ? 0 : 2;
+      return {
+        from, to, suggested: "rolling",
+        transition: {
+          style, bars, aStart, bStart: 8 * bar, aBassSwap: swap, aEnd, bEnd: 8 * bar + (aEnd - aStart), pitch, tempoRatio: 1, doubleDrop: false, keyMatch,
+          keyNote: keyMatch === 3 ? "Same key." : keyMatch === 0 ? "The keys clash: cut on the phrase rather than blend." : "A neighbour on the wheel: mixes cleanly.",
+          steps: [
+            { at: aStart - 30, action: `Set B's tempo to ${pitch >= 0 ? "+" : ""}${pitch.toFixed(1)}%`, detail: `So B plays at ${bpmOf(A).toFixed(1)} BPM, as A does. Cue it at 0:${String(Math.round(8 * bar)).padStart(2, "0")}.` },
+            { at: aStart, action: "Start B", detail: "Bass down on B, then its volume up over 8 bars, highs first." },
+            { at: swap, action: "Swap the bass", detail: "Low EQ down on A and up on B, on the downbeat." },
+            { at: aEnd, action: "A is out", detail: "Fade A's channel down." },
+          ],
+        },
+      };
+    });
+  },
+});
 
 export function installMock() {
   let n = 0;

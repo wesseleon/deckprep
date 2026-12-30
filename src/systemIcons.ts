@@ -58,6 +58,12 @@ export const SYSTEM: Record<string, Native> = {
   rows: { sf: "list.bullet", fluent: "\uE8FD", gtk: "view-list-symbolic" },
   group: { sf: "square.grid.3x1.below.line.grid.1x2", fluent: "\uE8FD", gtk: "view-sort-ascending-symbolic" },
   volume: { sf: "speaker.wave.2", fluent: "\uE767", gtk: "audio-volume-medium-symbolic" },
+  set: { sf: "chart.line.uptrend.xyaxis", fluent: "\uE9D2", gtk: "org.gnome.Settings-power-symbolic" },
+  gig: { sf: "calendar", fluent: "\uE787", gtk: "x-office-calendar-symbolic" },
+  smart: { sf: "line.3.horizontal.decrease.circle", fluent: "\uE71C", gtk: "view-filter-symbolic" },
+  mix: { sf: "arrow.triangle.merge", fluent: "\uE8AB", gtk: "media-playlist-shuffle-symbolic" },
+  repeat: { sf: "repeat", fluent: "\uE8EE", gtk: "media-playlist-repeat-symbolic" },
+  share: { sf: "square.and.arrow.up", fluent: "\uE72D", gtk: "document-send-symbolic" },
   dot: {},
 };
 

@@ -13,3 +13,5 @@ export * from "./DropZone";
 export * from "./TrackViews";
 export * from "./Onboarding";
 export * from "./Stats";
+export * from "./Planner";
+export * from "./MixTutor";

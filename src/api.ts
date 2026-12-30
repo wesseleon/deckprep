@@ -155,10 +155,94 @@ export interface RemoteTrack {
 export interface Playlist {
   id: string;
   name: string;
-  source: "folder" | "spotify" | "soundcloud" | "deezer" | "stick" | "pasted";
+  source: "folder" | "spotify" | "soundcloud" | "deezer" | "stick" | "pasted" | "gig" | "smart" | "rekordbox" | "traktor" | "serato";
   url: string | null;
   trackIds: string[];
   missing: RemoteTrack[];
+}
+
+export type MixStyle = "blend" | "rolling" | "dropSwap";
+
+export interface MixStep {
+  /** Seconds into track A. */
+  at: number;
+  action: string;
+  detail: string;
+}
+
+/** How to get from track A into track B. Times are seconds of the track they name. */
+export interface Transition {
+  style: MixStyle;
+  bars: number;
+  aStart: number;
+  bStart: number;
+  aBassSwap: number;
+  aEnd: number;
+  bEnd: number;
+  pitch: number;
+  tempoRatio: number;
+  doubleDrop: boolean;
+  keyMatch: number;
+  keyNote: string;
+  steps: MixStep[];
+}
+
+export interface Handover {
+  from: string;
+  to: string;
+  suggested: MixStyle;
+  transition: Transition;
+}
+
+export type ChapterKind = "warmUp" | "opening" | "build" | "peak" | "afterPeak" | "closing" | "sunrise" | "backToBack";
+
+export interface Chapter {
+  kind: ChapterKind;
+  minutes: number;
+  trackIds: string[];
+}
+
+export interface DjSet {
+  id: string;
+  name: string;
+  chapters: Chapter[];
+  /** The style chosen per handover, by "fromId>toId". */
+  styles: [string, MixStyle][];
+}
+
+export interface Gig {
+  id: string;
+  name: string;
+  venue: string;
+  /** "2026-12-31" */
+  date: string;
+  /** "23:00" */
+  start: string;
+  slotMinutes: number;
+  setIds: string[];
+}
+
+/** A saved filter. Empty or zero fields don't filter. */
+export interface SmartCrate {
+  id: string;
+  name: string;
+  genres: string[];
+  bpmMin: number;
+  bpmMax: number;
+  energyMin: number;
+  energyMax: number;
+  keys: string[];
+  keyNeighbours: boolean;
+  yearMin: number;
+  yearMax: number;
+  addedDays: number;
+  favourites: boolean;
+}
+
+export interface Planner {
+  sets: DjSet[];
+  gigs: Gig[];
+  crates: SmartCrate[];
 }
 
 export interface LibraryView {
@@ -295,6 +379,13 @@ export const api = {
   /** Brings a rekordbox XML, Traktor NML or _Serato_ folder into the open tracks, for review. */
   importLibrary: (path: string) => invoke<ImportSummary>("import_library", { path }),
   removePlaylist: (id: string) => invoke<void>("remove_playlist", { id }),
+  mixPoints: (ids: string[], styles: [string, MixStyle][], doubleDrop: boolean) => invoke<Handover[]>("mix_points", { ids, styles, doubleDrop }),
+  getPlanner: () => invoke<Planner>("get_planner"),
+  savePlanner: (planner: Planner) => invoke<void>("save_planner", { planner }),
+  planChapters: (chapters: Chapter[], from?: string[]) => invoke<Chapter[]>("plan_chapters", { chapters, from: from ?? null }),
+  crateTracks: (filter: SmartCrate) => invoke<string[]>("crate_tracks", { filter }),
+  makePlaylist: (id: string, name: string, ids: string[]) => invoke<Playlist>("make_playlist", { id, name, ids }),
+  exportCrate: (name: string, ids: string[], format: "rekordbox" | "traktor" | "serato", path: string) => invoke<string>("export_crate", { name, ids, format, path }),
   aiNames: (ids: string[]) => invoke<TrackItem[]>("ai_names", { ids }),
   applyChanges: () => invoke<Report>("apply_changes"),
 };

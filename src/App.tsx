@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, changedFields, DJ_APP_NAME, needOf, type CuePoint, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
+import { api, changedFields, DJ_APP_NAME, needOf, type CuePoint, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Planner, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
 import { duplicates, folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
 import { installMacMenu, type MenuActions } from "./menu";
-import { ApplyDialog, DropZone, hotCues, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Stats, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
+import { ApplyDialog, CrateRules, DropZone, gigSets, gigTrackIds, GigView, hm, hotCues, ImportDialog, Inspector, newCrate, newGig, newSet, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, SetView, setTrackIds, Sidebar, Stats, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type PlanKind, type UpdateState } from "./components/organisms";
 import { player } from "./player";
 import { median, qualityIssues } from "./quality";
 import { cleanUpNames } from "./cleanup";
@@ -213,8 +213,119 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     };
   }, [openLibrary]);
 
+  // ---- Sets, gigs and smart crates ----
+  const [planner, setPlanner] = useState<Planner | null>(null);
+  useEffect(() => {
+    if (!library?.root) return setPlanner(null);
+    api.getPlanner().then(setPlanner, () => setPlanner({ sets: [], gigs: [], crates: [] }));
+  }, [library?.root]);
+  const savePlanner = (p: Planner) => {
+    setPlanner(p);
+    api.savePlanner(p).catch((e) => toast("error", "Couldn’t save the plan", { detail: String(e) }));
+  };
+  const planSet = filter.kind === "set" ? planner?.sets.find((x) => x.id === filter.id) : undefined;
+  const planGig = filter.kind === "gig" ? planner?.gigs.find((x) => x.id === filter.id) : undefined;
+  const planCrate = filter.kind === "crate" ? planner?.crates.find((x) => x.id === filter.id) : undefined;
+  const [crateIds, setCrateIds] = useState<string[]>([]);
+  const crateKey = planCrate ? JSON.stringify(planCrate) : "";
+  useEffect(() => {
+    if (!planCrate) return;
+    const id = window.setTimeout(() => api.crateTracks(planCrate).then(setCrateIds, () => setCrateIds([])), 120);
+    return () => window.clearTimeout(id);
+  }, [crateKey, library]);
+  /** The tracks a set, gig or crate holds, in its order. */
+  const planIds = planSet ? setTrackIds(planSet) : planGig && planner ? gigTrackIds(planGig, planner) : planCrate ? crateIds : null;
+  const uniqueName = (base: string, taken: string[]) => {
+    if (!taken.includes(base)) return base;
+    let i = 2;
+    while (taken.includes(`${base} ${i}`)) i++;
+    return `${base} ${i}`;
+  };
+  const newPlan = (kind: PlanKind) => {
+    const p = planner ?? { sets: [], gigs: [], crates: [] };
+    if (kind === "set") {
+      const st = newSet(uniqueName("New Set", p.sets.map((x) => x.name)));
+      savePlanner({ ...p, sets: [...p.sets, st] });
+      setFilter({ kind: "set", id: st.id });
+    } else if (kind === "gig") {
+      const g = newGig(uniqueName("New Gig", p.gigs.map((x) => x.name)));
+      savePlanner({ ...p, gigs: [...p.gigs, g] });
+      setFilter({ kind: "gig", id: g.id });
+    } else {
+      const c = newCrate(uniqueName("New Smart Crate", p.crates.map((x) => x.name)));
+      savePlanner({ ...p, crates: [...p.crates, c] });
+      setFilter({ kind: "crate", id: c.id });
+    }
+  };
+  const PLAN_NAME: Record<PlanKind, string> = { set: "set", gig: "gig", crate: "smart crate" };
+  const deletePlan = async (kind: PlanKind, id: string) => {
+    if (!planner) return;
+    const name = (kind === "set" ? planner.sets : kind === "gig" ? planner.gigs : planner.crates).find((x) => x.id === id)?.name ?? "";
+    const yes = await ask(kind === "set" ? "Its tracks stay in the library. Gigs that play it no longer will." : "Its tracks stay in the library.", { title: `Delete the ${PLAN_NAME[kind]} “${name}”?`, kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" });
+    if (!yes) return;
+    savePlanner({
+      sets: kind === "set" ? planner.sets.filter((x) => x.id !== id) : planner.sets,
+      gigs: kind === "gig" ? planner.gigs.filter((x) => x.id !== id) : planner.gigs.map((g) => (kind === "set" ? { ...g, setIds: g.setIds.filter((x) => x !== id) } : g)),
+      crates: kind === "crate" ? planner.crates.filter((x) => x.id !== id) : planner.crates,
+    });
+    if ("id" in filter && filter.id === id) setFilter({ kind: "all" });
+  };
+  const makeCrate = async (id: string, name: string, ids: string[]) => {
+    if (!ids.length) return toast("info", "Nothing to put in the crate", { detail: "It has no tracks yet." });
+    await api.makePlaylist(id, name, ids);
+    setLibrary(await api.getLibrary());
+    toast("success", `Made the crate “${name}”`, { detail: `${n(ids.length, "track")}, in order. It goes onto the stick with Apply.` });
+  };
+  const makePlanCrate = (kind: PlanKind, id: string) => {
+    if (!planner) return;
+    if (kind === "set") {
+      const st = planner.sets.find((x) => x.id === id);
+      if (st) makeCrate(st.id, st.name, setTrackIds(st));
+    } else if (kind === "gig") {
+      const g = planner.gigs.find((x) => x.id === id);
+      if (g) makeCrate(g.id, g.name, gigTrackIds(g, planner));
+    } else {
+      const c = planner.crates.find((x) => x.id === id);
+      if (c) api.crateTracks(c).then((ids) => makeCrate(c.id, c.name, ids));
+    }
+  };
+  /** Writes a crate for rekordbox, Traktor or Serato, where the person chooses. */
+  const exportCrate = (name: string, ids: string[]) => {
+    const safe = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || "Crate";
+    const write = async (format: "rekordbox" | "traktor" | "serato") => {
+      let path: string | null = null;
+      if (format === "serato") {
+        const dir = await open({ directory: true, title: "Choose the drive with your music, or its _Serato_ folder" });
+        path = typeof dir === "string" ? dir : null;
+      } else {
+        const ext = format === "rekordbox" ? "xml" : "nml";
+        path = await save({ title: `Export “${name}” for ${format === "rekordbox" ? "rekordbox" : "Traktor"}`, defaultPath: `${safe}.${ext}`, filters: [{ name: format === "rekordbox" ? "rekordbox XML" : "Traktor NML", extensions: [ext] }] });
+      }
+      if (!path) return;
+      try {
+        const file = await api.exportCrate(name, ids, format, path);
+        const how = format === "rekordbox" ? "In rekordbox: Settings → Advanced → Database → rekordbox xml, choose this file. It shows under rekordbox xml in the tree." : format === "traktor" ? "In Traktor: right-click Playlists → Import Playlist." : "Serato shows it under Crates next time it opens.";
+        toast("success", `Exported “${name}”`, { detail: `${file}. ${how}` });
+      } catch (e) {
+        toast("error", "Couldn’t export the crate", { detail: String(e) });
+      }
+    };
+    popupMenu([
+      { text: "rekordbox XML…", action: () => void write("rekordbox") },
+      { text: "Traktor NML…", action: () => void write("traktor") },
+      { text: "Serato Crate…", action: () => void write("serato") },
+    ]).catch(() => {});
+  };
+
   // ---- Derived ----
-  const visible = useMemo(() => (library ? library.tracks.filter((t) => matches(t, filter, library) && search(t, query)) : []), [library, filter, query]);
+  const visible = useMemo(() => {
+    if (!library) return [];
+    if (planIds) {
+      const byId = new Map(library.tracks.map((t) => [t.id, t]));
+      return planIds.map((id) => byId.get(id)).filter((t): t is TrackItem => !!t && search(t, query));
+    }
+    return library.tracks.filter((t) => matches(t, filter, library) && search(t, query));
+  }, [library, filter, query, planIds?.join("|")]);
   const counts = useMemo(() => {
     const ts = library?.tracks ?? [];
     return {
@@ -374,6 +485,17 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       { text: "Leave Out When Applying", checked: skipped, action: () => bulk(ids, "skip", !skipped) },
       "-",
       { text: list.length > 1 ? "Copy File Paths" : "Copy File Path", action: () => navigator.clipboard.writeText(list.map((x) => x.path).join("\n")) },
+      ...(planner?.sets.length ? (["-"] as const) : []),
+      ...(planner?.sets ?? []).map((st) => ({
+        text: `Add to “${st.name}”`,
+        action: () => {
+          const have = new Set(setTrackIds(st));
+          const add = ids.filter((i) => !have.has(i));
+          const chapters = st.chapters.map((c, i) => (i === st.chapters.length - 1 ? { ...c, trackIds: [...c.trackIds, ...add] } : c));
+          savePlanner({ ...planner!, sets: planner!.sets.map((x) => (x.id === st.id ? { ...st, chapters } : x)) });
+          toast("success", `Added ${n(add.length, "track")} to “${st.name}”`, { detail: add.length < ids.length ? "Tracks already in the set stay where they are." : undefined });
+        },
+      })),
     ]).catch(() => {});
   };
   const removePlaylist = async (id: string) => {
@@ -504,8 +626,16 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   }, [platform, openFolder]);
 
   const playlist = filter.kind === "playlist" ? library?.playlists.find((p) => p.id === filter.id) : undefined;
-  const title = playlist?.name ?? (filter.kind === "folder" ? filter.path.split("/").pop() : FILTER_TITLE[filter.kind]) ?? "";
-  const subtitle = library ? `${library.name} · ${visible.length} tracks${counts.process ? ` · ${counts.process} need processing` : ""}` : "";
+  const title = playlist?.name ?? planSet?.name ?? planGig?.name ?? planCrate?.name ?? (filter.kind === "folder" ? filter.path.split("/").pop() : FILTER_TITLE[filter.kind]) ?? "";
+  const subtitle = !library
+    ? ""
+    : planSet
+      ? `Set · ${n(visible.length, "track")} · ${hm(planSet.chapters.reduce((m, c) => m + c.minutes, 0))} planned`
+      : planGig
+        ? ["Gig", planGig.venue, planGig.date && new Date(`${planGig.date}T12:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · ")
+        : planCrate
+          ? `Smart crate · ${n(visible.length, "track")}`
+          : `${library.name} · ${visible.length} tracks${counts.process ? ` · ${counts.process} need processing` : ""}`;
   // ---- macOS: the native toolbar shows this window's state and sends its clicks here ----
   const toolbarActions = useRef<Record<string, (v?: string) => void>>({});
   toolbarActions.current = {
@@ -591,6 +721,14 @@ export default function App({ platform = "linux" }: { platform?: string }) {
             onOpenFolder={openFolder}
             onImport={() => setImporting(true)}
             onRemovePlaylist={removePlaylist}
+            planner={planner}
+            onNew={newPlan}
+            onDelete={deletePlan}
+            onMakeCrate={makePlanCrate}
+            onPlayIds={(ids) => {
+              const byId = new Map(library.tracks.map((t) => [t.id, t]));
+              player.playSet(ids.map((i) => byId.get(i)).filter((t): t is TrackItem => !!t));
+            }}
             onPlaySet={(id) => {
               const pl = library.playlists.find((p) => p.id === id);
               const byId = new Map(library.tracks.map((t) => [t.id, t]));
@@ -639,6 +777,50 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                   onMenu: trackMenu,
                   onFavorite: (t: TrackItem) => bulk(selected.has(t.id) ? [...selected] : [t.id], "favorite", !t.favorite),
                 };
+                if (planSet && library && planner)
+                  return (
+                    <SetView
+                      set={planSet}
+                      library={library}
+                      notation={s?.keyNotation ?? "camelot"}
+                      start={planner.gigs.find((g) => gigSets(g, planner)[0]?.id === planSet.id)?.start}
+                      selected={selected}
+                      onSelect={(ids) => setSelected(ids)}
+                      onChange={(st) => savePlanner({ ...planner, sets: planner.sets.map((x) => (x.id === st.id ? st : x)) })}
+                      onMakeCrate={(st) => makeCrate(st.id, st.name, setTrackIds(st))}
+                      onExport={exportCrate}
+                    />
+                  );
+                if (planGig && library && planner)
+                  return (
+                    <GigView
+                      gig={planGig}
+                      planner={planner}
+                      library={library}
+                      onChange={(g) => savePlanner({ ...planner, gigs: planner.gigs.map((x) => (x.id === g.id ? g : x)) })}
+                      onOpenSet={(id) => setFilter({ kind: "set", id })}
+                      onNewSet={() => newPlan("set")}
+                      onMakeCrate={(g) => makePlanCrate("gig", g.id)}
+                      onExport={exportCrate}
+                    />
+                  );
+                if (planCrate && library && planner) {
+                  const table = view === "icons" ? <TrackGrid {...props} empty="No tracks match these rules." /> : <TrackTable {...props} flash={flash} empty="No tracks match these rules." />;
+                  return (
+                    <div className="crate-view">
+                      <CrateRules
+                        crate={planCrate}
+                        library={library}
+                        notation={s?.keyNotation ?? "camelot"}
+                        count={crateIds.length}
+                        onChange={(c) => savePlanner({ ...planner, crates: planner.crates.map((x) => (x.id === c.id ? c : x)) })}
+                        onMakeCrate={() => makeCrate(planCrate.id, planCrate.name, crateIds)}
+                        onExport={() => exportCrate(planCrate.name, crateIds)}
+                      />
+                      {table}
+                    </div>
+                  );
+                }
                 if (filter.kind === "stats" && library)
                   return (
                     <Stats

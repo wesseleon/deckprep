@@ -37,7 +37,8 @@ fn length(s: &str) -> Option<f64> {
 
 /// Where Serato's paths start: the drive the `_Serato_` folder is on. Paths are stored
 /// without it ("Users/me/Music/a.mp3" for the system disk, "Music/a.mp3" on a stick).
-fn volume_root(serato: &Path) -> PathBuf {
+/// The drive a `_Serato_` folder is on: Serato's paths start there.
+pub fn volume_root(serato: &Path) -> PathBuf {
     let parent = serato.parent().unwrap_or(Path::new("/"));
     let mut ancestors: Vec<&Path> = parent.ancestors().collect();
     ancestors.reverse();

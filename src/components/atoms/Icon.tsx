@@ -58,6 +58,12 @@ const PATHS = {
   rows: "M5 4h9M5 8h9M5 12h9M2 4h.01M2 8h.01M2 12h.01",
   group: "M2 2.5h3v3H2zM6.5 2.5h3v3h-3zM11 2.5h3v3h-3zM2 8.5h12M2 11h12M2 13.5h12",
   volume: "M2.5 6h2.5l3.5-3v10L5 10H2.5zM11 5.5a3.5 3.5 0 0 1 0 5",
+  set: "M2 13.5h12M2.5 11l3-4 3 2 5-6",
+  gig: "M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v3M10.5 2.5v3",
+  smart: "M2 4h12M4 8h8M6.5 12h3",
+  mix: "M2.5 4.5h4l3 7h4M2.5 11.5h4l1-2.3M9.5 6.8l.5-2.3h3.5M12 3l1.5 1.5L12 6M12 10l1.5 1.5L12 13",
+  repeat: "M3 7V6a2 2 0 0 1 2-2h8M11 2l2 2-2 2M13 9v1a2 2 0 0 1-2 2H3M5 14l-2-2 2-2",
+  share: "M8 2v8.5M5 5l3-3 3 3M4.5 7.5h-1v6.5h9V7.5h-1",
 } as const;
 
 export type IconName = keyof typeof PATHS;
