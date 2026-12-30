@@ -63,7 +63,11 @@
   --native-toolbar-height: 52px;
   --tile-size: 148px;
   --play-badge: 28px;
-  --player-height: 56px;
+  --play-badge-inset: var(--space-3);
+  /* Pressed buttons dim, as AppKit glyph buttons do. */
+  --pressed-opacity: 0.45;
+  --player-height: 50px;
+  --player-art: 34px; /* a touch taller than the title and time beside it */
   --player-button: 30px;
   --icon-size-large: 20px;
   --scrub-hit: 14px;
@@ -79,7 +83,47 @@
   --col-number: 64px;
   --col-key: 56px;
   --col-time: 56px;
-  --col-format: 132px;
+  /* Hot cues: rekordbox's default hot cue green, pads as tall as two lines. */
+  --hot-cue: #28b84a;
+  /* Hot cues A–H each have their own colour, as on the players' pads. */
+  --hot-cue-1: #ea2c2c;
+  --hot-cue-2: #f8821a;
+  --hot-cue-3: #f1e315;
+  --hot-cue-4: #30d25a;
+  --hot-cue-5: #1fa3f5;
+  --hot-cue-6: #5a4ff5;
+  --hot-cue-7: #c147eb;
+  --hot-cue-8: #f54fa6;
+  /* Dark letters on the yellow pad, which white text can't be read on. */
+  --hot-cue-ink-dark: #1d1d1f;
+  /* Camelot wheel: one hue per number, as on the key wheel DJs know (1 teal … 12 cyan). */
+  --key-1: hsl(170 72% 50%);
+  --key-2: hsl(130 72% 50%);
+  --key-3: hsl(90 72% 50%);
+  --key-4: hsl(50 72% 50%);
+  --key-5: hsl(30 72% 50%);
+  --key-6: hsl(10 72% 50%);
+  --key-7: hsl(345 72% 50%);
+  --key-8: hsl(315 72% 50%);
+  --key-9: hsl(285 72% 50%);
+  --key-10: hsl(255 72% 50%);
+  --key-11: hsl(220 72% 50%);
+  --key-12: hsl(195 72% 50%);
+  --color-dot: 20px;
+  --color-dot-ring: 2px;
+  --accent-system: conic-gradient(#ff5257, #f7821b, #ffc600, #62ba46, #0a84ff, #a550a7, #f74f9e, #ff5257);
+  --key-chip-pad-x: 7px;
+  --key-chip-height: 17px;
+  --key-chip-tint: 16%;
+  --key-chip-ink: 72%;
+  --hot-cue-ink: #ffffff;
+  --hot-cue-pad: 40px;
+  --hot-cue-mark: 14px;
+  /* Hot cue dots on the player bar's position line. */
+  --scrub-cue: 7px;
+  --scrub-cue-hover: 11px;
+  /* Fits "AAC 320" and the convert mark; more only takes room from the titles. */
+  --col-format: 112px;
   --list-max-height: 240px;
   --scrollbar-size: 10px;
   --z-banner: 10;
@@ -617,3 +661,16 @@
     --lift: 0px;
   }
 }
+
+/* ---------- Accent colour (Settings → General) ----------
+   "system" leaves --accent to the platform above. A picked colour wins over the platform
+   rules, which is what the extra :root and :not() are for. Values are macOS' own accents. */
+html:root[data-accent="blue"]:not([data-accent="system"]) { --accent: #0a84ff; --on-accent: #ffffff; }
+html:root[data-accent="purple"]:not([data-accent="system"]) { --accent: #a550a7; --on-accent: #ffffff; }
+html:root[data-accent="pink"]:not([data-accent="system"]) { --accent: #f74f9e; --on-accent: #ffffff; }
+html:root[data-accent="red"]:not([data-accent="system"]) { --accent: #ff5257; --on-accent: #ffffff; }
+html:root[data-accent="orange"]:not([data-accent="system"]) { --accent: #f7821b; --on-accent: #ffffff; }
+html:root[data-accent="yellow"]:not([data-accent="system"]) { --accent: #ffc600; --on-accent: #1d1d1f; }
+html:root[data-accent="green"]:not([data-accent="system"]) { --accent: #62ba46; --on-accent: #ffffff; }
+html:root[data-accent="graphite"]:not([data-accent="system"]) { --accent: #8c8c8c; --on-accent: #ffffff; }
+html:root[data-accent="deckprep"]:not([data-accent="system"]) { --accent: var(--brand-strong); --on-accent: #1d1d1f; }

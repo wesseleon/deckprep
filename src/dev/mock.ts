@@ -29,6 +29,7 @@ function track(i: number): TrackItem {
     analysis: status === "ready" ? null : { bpm, gridStart: 0.112, key, beatConfidence: 0.8, keyConfidence: 0.3, lufs: -8.4, energy: 7, duration: 200 },
     candidates: i % 3 === 0 ? [{ source: "deezer", tags: proposed, duration: 200, artworkUrl: null, score: 0.93, url: null }, { source: "itunes", tags: proposed, duration: 201, artworkUrl: null, score: 0.74, url: null }] : [],
     pdbId: status === "new" ? null : i, fixExtension: i === 5 ? "m4a" : null, convertTo: i % 5 === 0 ? "FLAC 16-bit 44.1 kHz" : null, skip: i === 9, error: i === 11 ? "Couldn't decode: unexpected end of file" : null,
+    currentCues: [], cues: i === 2 ? [{ slot: 1, ms: 32_000, loopEndMs: null, comment: "", color: 0 }] : [],
   };
 }
 
@@ -42,16 +43,16 @@ const library: LibraryView = {
 };
 
 const settings: SettingsView = {
-  version: "0.1.0", secrets: [], glassSupported: true,
+  version: "0.1.0", secrets: [], glassSupported: true, soundcloudSignIn: false,
   settings: {
     destination: null, layout: "keepFolders", writeTags: true, embedArtwork: true, keyNotation: "camelot", folderPlaylists: true,
-    retireOneLibrary: true, output: { format: "flac", bitDepth: 16, sampleRate: 44100, mp3: "cbr320", convertLossy: false },
+    retireOneLibrary: true, engineLibrary: false, output: { format: "flac", bitDepth: 16, sampleRate: 44100, mp3: "cbr320", convertLossy: false },
     minBpm: 85, maxBpm: 175, roundBpm: true, autoApplyScore: 0.9, aiModel: "claude-opus-5-6",
     aiProvider: "apple",
     aiBaseUrl: "",
     rename: false,
     filePattern: "{artist} - {title}",
-    folderPattern: "{genre}/{artist}", theme: "system", checkUpdates: false, glass: true, online: true,
+    folderPattern: "{genre}/{artist}", theme: "system", accent: "system", checkUpdates: false, glass: true, online: true,
     spotifyClientId: "", soundcloudClientId: "", recent: ["/Volumes/STICK"],
   },
 };

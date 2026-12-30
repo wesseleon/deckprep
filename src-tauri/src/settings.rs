@@ -19,6 +19,7 @@ pub struct Settings {
     pub key_notation: Notation,
     pub folder_playlists: bool,
     pub retire_one_library: bool,
+    pub engine_library: bool,
     pub rename: bool,
     pub file_pattern: String,
     pub folder_pattern: String,
@@ -30,7 +31,7 @@ pub struct Settings {
     /// Apply a found match without asking when it's at least this sure (0–1).
     pub auto_apply_score: f64,
     pub ai_model: String,
-    /// claude, openai, gemini, mistral, ollama, lmstudio, omlx or custom.
+    /// claude, openai, gemini, mistral, openrouter, ollama, lmstudio, omlx or custom.
     pub ai_provider: String,
     /// For OpenAI-compatible providers.
     pub ai_base_url: String,
@@ -39,6 +40,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// macOS 26+: Liquid Glass behind the sidebar and toolbar.
     pub glass: bool,
+    /// "system" (the Mac's accent colour), or blue, purple, pink, red, orange, yellow, green, graphite.
+    pub accent: String,
     /// Look up details, covers and playlists online (Deezer, Apple Music, Spotify, SoundCloud).
     pub online: bool,
     pub spotify_client_id: String,
@@ -56,6 +59,7 @@ impl Default for Settings {
             key_notation: Notation::Camelot,
             folder_playlists: true,
             retire_one_library: true,
+            engine_library: false,
             output: convert::Options::default(),
             min_bpm: 85.0,
             max_bpm: 175.0,
@@ -71,6 +75,7 @@ impl Default for Settings {
             theme: "system".into(),
             check_updates: true,
             glass: true,
+            accent: "system".into(),
             online: true,
             spotify_client_id: String::new(),
             soundcloud_client_id: String::new(),
@@ -89,6 +94,7 @@ impl Settings {
             key_notation: self.key_notation,
             folder_playlists: self.folder_playlists,
             retire_one_library: self.retire_one_library,
+            engine_library: self.engine_library,
             analysis: self.analysis_options(),
             convert: self.output,
             rename: self.rename,
@@ -121,7 +127,7 @@ pub fn cache_dir() -> PathBuf {
 }
 
 /// Names of the secrets the app keeps.
-pub const SECRETS: [&str; 8] = ["spotifyClientSecret", "soundcloudClientSecret", "anthropicApiKey", "openaiApiKey", "geminiApiKey", "mistralApiKey", "customApiKey", "omlxApiKey"];
+pub const SECRETS: [&str; 12] = ["chatgptLogin", "spotifyRefreshToken", "soundcloudRefreshToken", "spotifyClientSecret", "soundcloudClientSecret", "anthropicApiKey", "openaiApiKey", "geminiApiKey", "mistralApiKey", "customApiKey", "omlxApiKey", "openrouterApiKey"];
 
 /// The keychain name of each AI provider's key.
 pub fn ai_secret(provider: &str) -> Option<&'static str> {
@@ -130,6 +136,7 @@ pub fn ai_secret(provider: &str) -> Option<&'static str> {
         "openai" => Some("openaiApiKey"),
         "gemini" => Some("geminiApiKey"),
         "mistral" => Some("mistralApiKey"),
+        "openrouter" => Some("openrouterApiKey"),
         "custom" => Some("customApiKey"),
         "omlx" => Some("omlxApiKey"),
         _ => None,
@@ -210,5 +217,7 @@ pub fn credentials(s: &Settings) -> deckprep_core::metadata::Credentials {
         spotify_client_secret: if s.spotify_client_id.is_empty() { String::new() } else { secret_if_saved("spotifyClientSecret") },
         soundcloud_client_id: s.soundcloud_client_id.clone(),
         soundcloud_client_secret: if s.soundcloud_client_id.is_empty() { String::new() } else { secret_if_saved("soundcloudClientSecret") },
+        spotify_access_token: String::new(),
+        soundcloud_access_token: String::new(),
     }
 }

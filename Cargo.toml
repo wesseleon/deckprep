@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cdj-export", "crates/deckprep-core", "src-tauri"]
+members = ["crates/cdj-export", "crates/deckprep-core", "crates/engine-export", "src-tauri"]
 
 [profile.release]
 codegen-units = 1

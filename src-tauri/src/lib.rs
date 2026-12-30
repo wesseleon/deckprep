@@ -87,10 +87,29 @@ struct SettingsView {
     secrets: Vec<String>,
     version: String,
     glass_supported: bool,
+    /// This build can sign in to SoundCloud (its helper is set up).
+    soundcloud_sign_in: bool,
 }
 
 /// Tells every window, and the native Settings window on macOS, that settings changed.
+/// The Appearance setting for the native parts too (window material, toolbar, inspector,
+/// Settings), not only the web view: "system" follows macOS, else light or dark.
+fn apply_theme(app: &AppHandle) {
+    let theme = match app.state::<AppState>().settings.lock().unwrap().theme.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    app.set_theme(theme);
+    #[cfg(target_os = "macos")]
+    {
+        let accent = app.state::<AppState>().settings.lock().unwrap().accent.clone();
+        let _ = app.run_on_main_thread(move || native::set_accent(&accent));
+    }
+}
+
 fn settings_changed(app: &AppHandle) {
+    apply_theme(app);
     let v = settings_view(app);
     let _ = app.emit("settings-changed", v.clone());
     #[cfg(target_os = "macos")]
@@ -111,7 +130,7 @@ fn native_view(app: &AppHandle, v: &SettingsView) -> serde_json::Value {
 fn settings_view(app: &AppHandle) -> SettingsView {
     let s = app.state::<AppState>().settings.lock().unwrap().clone();
     let secrets = settings::saved_secrets();
-    SettingsView { settings: s, secrets, version: app.package_info().version.to_string(), glass_supported: GLASS_SUPPORTED.load(Ordering::Relaxed) }
+    SettingsView { settings: s, secrets, version: app.package_info().version.to_string(), glass_supported: GLASS_SUPPORTED.load(Ordering::Relaxed), soundcloud_sign_in: deckprep_core::connect::soundcloud_ready() }
 }
 
 /// Whether this Mac has Liquid Glass (macOS 26 and newer).
@@ -181,12 +200,97 @@ fn set_secret(app: AppHandle, name: String, value: String) -> Result<(), String>
     Ok(())
 }
 
+/// One-click Spotify: sign in in the browser, and keep the refresh token in the keychain.
+#[tauri::command]
+async fn connect_spotify(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let opener = app.clone();
+    let refresh = deckprep_core::connect::spotify(move |url| opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())).await?;
+    settings::set_secret("spotifyRefreshToken", &refresh)?;
+    settings_changed(&app);
+    Ok(())
+}
+
+/// One-click SoundCloud: sign in in the browser, through Deckprep's helper for the secret.
+#[tauri::command]
+async fn connect_soundcloud(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let opener = app.clone();
+    let refresh = deckprep_core::connect::soundcloud(move |url| opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())).await?;
+    settings::set_secret("soundcloudRefreshToken", &refresh)?;
+    settings_changed(&app);
+    Ok(())
+}
+
+/// One-click AI: OpenRouter's sign-in in the browser, or a model server already running
+/// on this computer. Saves the key in the keychain and picks the provider.
+#[tauri::command]
+async fn connect_ai(app: AppHandle, provider: String) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let (id, model, url) = match provider.as_str() {
+        "openrouter" => {
+            let opener = app.clone();
+            let key = deckprep_core::connect::openrouter(move |url| opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())).await?;
+            settings::set_secret("openrouterApiKey", &key)?;
+            ("openrouter", "openrouter/auto".to_string(), String::new())
+        }
+        "chatgpt" => {
+            let opener = app.clone();
+            let login = deckprep_core::connect::chatgpt(move |url| opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()), chatgpt_login()).await?;
+            let (access, login) = deckprep_core::connect::chatgpt_access(&login).await?;
+            settings::set_secret("chatgptLogin", &serde_json::to_string(&login).map_err(|e| e.to_string())?)?;
+            // The first model the account lists, unless the one set is among them.
+            let models = deckprep_core::connect::chatgpt_models(&access).await.unwrap_or_default();
+            let current = app.state::<AppState>().settings.lock().unwrap().ai_model.clone();
+            let model = if models.contains(&current) { current } else { models.first().cloned().unwrap_or(current) };
+            ("openai", model, String::new())
+        }
+        "local" => {
+            let (id, model) = deckprep_core::connect::local_ai().await.ok_or("No model server is running on this computer. Start Ollama or LM Studio’s server and try again.")?;
+            let url = if id == "ollama" { "http://localhost:11434/v1" } else { "http://localhost:1234/v1" };
+            (id, model, url.to_string())
+        }
+        _ => return Err(format!("{provider} has no one-click sign-in.")),
+    };
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.settings.lock().unwrap();
+        s.ai_provider = id.into();
+        s.ai_model = model;
+        s.ai_base_url = url;
+        settings::save(&s)?;
+    }
+    settings_changed(&app);
+    Ok(id.into())
+}
+
+/// The provider, ready to call: signed in with ChatGPT, a fresh token on the user's plan
+/// (the refresh token changes each time, so the new login is saved).
+async fn ai_provider_now(app: &AppHandle) -> Result<ai::Provider, String> {
+    let mut p = ai_provider(app);
+    if p.kind == "openai" {
+        if let Some(login) = chatgpt_login() {
+            let (access, next) = deckprep_core::connect::chatgpt_access(&login).await?;
+            settings::set_secret("chatgptLogin", &serde_json::to_string(&next).map_err(|e| e.to_string())?)?;
+            p.kind = "chatgpt".into();
+            p.api_key = access;
+            p.base_url = deckprep_core::connect::CHATGPT_RESOURCE.into();
+        }
+    }
+    Ok(p)
+}
+
+fn chatgpt_login() -> Option<deckprep_core::connect::ChatGptLogin> {
+    Some(settings::secret_if_saved("chatgptLogin")).filter(|s| !s.is_empty()).and_then(|s| serde_json::from_str(&s).ok())
+}
+
 fn ai_provider(app: &AppHandle) -> ai::Provider {
     let s = app.state::<AppState>().settings.lock().unwrap().clone();
     let base_url = match s.ai_provider.as_str() {
         "openai" => "https://api.openai.com/v1".to_string(),
         "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
         "mistral" => "https://api.mistral.ai/v1".to_string(),
+        "openrouter" => "https://openrouter.ai/api/v1".to_string(),
         _ => s.ai_base_url.clone(),
     };
     ai::Provider {
@@ -223,7 +327,7 @@ async fn guess_names(p: &ai::Provider, items: &[ai::Item]) -> Result<Vec<ai::Gue
 /// Checks the AI set up in Settings by naming one made-up file.
 #[tauri::command]
 async fn test_ai(app: AppHandle) -> Result<String, String> {
-    let p = ai_provider(&app);
+    let p = ai_provider_now(&app).await?;
     let item = ai::Item { file_name: "01_daft_punk-around_the_world_(radio_edit)_320.mp3".into(), folder: String::new(), artist: String::new(), title: String::new() };
     let g = guess_names(&p, &[item]).await?;
     let g = g.first().ok_or("No answer")?;
@@ -302,6 +406,15 @@ fn native_toolbar(app: AppHandle, state: serde_json::Value) {
     let _ = (app, state);
 }
 
+/// The About panel (macOS): AppKit's, with the credit line carrying the LEEEON mark.
+#[tauri::command]
+fn show_about(app: AppHandle, view: serde_json::Value) {
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(move || native::about_show(&view));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, view);
+}
+
 /// The native track inspector (macOS): what it shows and where the web view's column for it is.
 #[tauri::command]
 fn native_inspector(app: AppHandle, view: serde_json::Value) {
@@ -344,6 +457,49 @@ fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
             }
             "privacyHelp" => {
                 let _ = open_help(app.clone(), Some("privacy".into()));
+            }
+            action @ ("connectSpotify" | "connectSoundCloud") => {
+                let app = app.clone();
+                let soundcloud = action == "connectSoundCloud";
+                tauri::async_runtime::spawn(async move {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    let done = if soundcloud { connect_soundcloud(app.clone()).await } else { connect_spotify(app.clone()).await };
+                    let (kind, title, text) = match done {
+                        Ok(()) => (
+                            MessageDialogKind::Info,
+                            if soundcloud { "Connected to SoundCloud" } else { "Connected to Spotify" },
+                            "Playlist links now import through your account, private ones too.".to_string(),
+                        ),
+                        Err(e) => (MessageDialogKind::Error, "Not connected", e),
+                    };
+                    app.dialog().message(text).title(title).kind(kind).show(|_| {});
+                });
+            }
+            action @ ("connectOpenRouter" | "findLocalAi" | "connectChatGpt") => {
+                let app = app.clone();
+                let which = match action { "connectOpenRouter" => "openrouter", "connectChatGpt" => "chatgpt", _ => "local" };
+                tauri::async_runtime::spawn(async move {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    match connect_ai(app.clone(), which.into()).await {
+                        // OpenAI asks apps to say once that the user's plan pays.
+                        Ok(p) if p == "openai" => {
+                            use tauri_plugin_dialog::MessageDialogButtons;
+                            app.dialog()
+                                .message("Fix Names now runs on your ChatGPT plan and counts toward its usage limits. You can set a limit for Deckprep at chatgpt.com/settings/usage.")
+                                .title("You’re using your ChatGPT plan")
+                                .kind(MessageDialogKind::Info)
+                                .buttons(MessageDialogButtons::OkCustom("Got it".into()))
+                                .show(|_| {});
+                        }
+                        Ok(p) => {
+                            let name = match p.as_str() { "openrouter" => "OpenRouter", "ollama" => "Ollama", _ => "LM Studio" };
+                            app.dialog().message(format!("Fix Names now uses {name}.")).title(format!("Connected to {name}")).kind(MessageDialogKind::Info).show(|_| {});
+                        }
+                        Err(e) => {
+                            app.dialog().message(e).title("Not connected").kind(MessageDialogKind::Error).show(|_| {});
+                        }
+                    }
+                });
             }
             "testAi" => {
                 let app = app.clone();
@@ -512,11 +668,64 @@ fn update_tracks(state: State<AppState>, ids: Vec<String>, field: String, value:
     Ok(out)
 }
 
+/// Suggests hot cues A–H (intro, drops, breakdowns, outro) from the beat grid and
+/// waveform; memory cues stay. Uses the stick's analysis, else Deckprep's own.
+#[tauri::command]
+fn suggest_cues(state: State<AppState>, id: String) -> Result<TrackItem, String> {
+    let (t, root) = {
+        let lib = state.library.lock().unwrap();
+        let t = lib.tracks.iter().find(|t| t.id == id).cloned().ok_or("That track isn't in the library any more")?;
+        (t, lib.root.clone())
+    };
+    let stick = root.filter(|_| !t.analyze_path.is_empty()).map(|r| r.join(t.analyze_path.trim_start_matches('/')));
+    let dat = stick.as_ref().and_then(|p| std::fs::read(p).ok());
+    let ext = stick.as_ref().and_then(|p| std::fs::read(p.with_extension("EXT")).ok());
+    let mut beats = dat.as_deref().map(cdj_export::anlz::read_beats).unwrap_or_default();
+    let mut detail = match (&dat, &ext) {
+        (Some(d), Some(e)) => cdj_export::wave::from_files(d, e).map(|w| w.detail).unwrap_or_default(),
+        _ => vec![],
+    };
+    if let Some(a) = &t.analysis {
+        if beats.is_empty() {
+            let bpm = t.proposed.bpm.filter(|b| *b > 0.0).unwrap_or(a.bpm);
+            beats = cdj_export::anlz::grid(bpm, a.grid_start, if a.duration > 0.0 { a.duration } else { t.info.duration });
+        }
+        if detail.is_empty() {
+            let path = std::path::Path::new(&t.path);
+            detail = analyze::load_waves(&analyze::waves_cache_path(&settings::cache_dir(), path)).map(|w| w.detail).unwrap_or_default();
+        }
+    }
+    if beats.is_empty() || detail.is_empty() {
+        return Err("Analyze the track first, so its beat grid and waveform are known.".into());
+    }
+    let suggested = deckprep_core::cues::suggest(&beats, &detail);
+    if suggested.is_empty() {
+        return Err("This track is too short to find its sections.".into());
+    }
+    with_track(&state, &id, |t| {
+        t.cues.retain(|c| c.slot == 0);
+        t.cues.extend(suggested);
+        t.cues.sort_by_key(|c| (c.slot == 0, c.slot, c.ms));
+        t.clone()
+    })
+}
+
+/// Replaces a track's cues (the inspector's hot cues, memory cues kept).
+#[tauri::command]
+fn set_cues(state: State<AppState>, id: String, cues: Vec<deckprep_core::model::CuePoint>) -> Result<TrackItem, String> {
+    with_track(&state, &id, |t| {
+        t.cues = cues;
+        t.cues.sort_by_key(|c| (c.slot == 0, c.slot, c.ms));
+        t.clone()
+    })
+}
+
 #[tauri::command]
 fn revert_track(state: State<AppState>, id: String) -> Result<TrackItem, String> {
     with_track(&state, &id, |t| {
         t.proposed = t.current.clone();
         t.proposed_art = None;
+        t.cues = t.current_cues.clone();
         t.clone()
     })
 }
@@ -685,9 +894,45 @@ fn clear_artwork(state: State<AppState>, id: String) -> Result<TrackItem, String
 
 #[tauri::command]
 async fn import_playlist(app: AppHandle, url: String) -> Result<Playlist, String> {
+    // Not a link: a pasted tracklist. It only finds files and makes the playlist; with just
+    // artist and title per line, it leaves the files' own details alone.
+    if !url.trim_start().starts_with("http") {
+        let remote = metadata::parse_tracklist(&url);
+        if remote.is_empty() {
+            return Err("No tracks found. Paste a playlist link, or lines such as “Artist - Title”.".into());
+        }
+        let state = app.state::<AppState>();
+        let mut lib = state.library.lock().unwrap();
+        let name = format!("Pasted playlist {}", lib.playlists.iter().filter(|p| p.source == "pasted").count() + 1);
+        let id = format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+        let mut pl = metadata::match_playlist(&name, "pasted", &id, remote, &mut lib.tracks);
+        pl.url = None;
+        lib.playlists.push(pl.clone());
+        return Ok(pl);
+    }
     ensure_online(&app)?;
     let state = app.state::<AppState>();
-    let creds = settings::credentials(&state.settings.lock().unwrap());
+    let mut creds = settings::credentials(&state.settings.lock().unwrap());
+    // Signed in to Spotify: a fresh token for this import (Spotify may hand out a new refresh token too).
+    if url.contains("spotify.com") {
+        if let Some(refresh) = Some(settings::secret_if_saved("spotifyRefreshToken")).filter(|r| !r.is_empty()) {
+            let (access, next) = deckprep_core::connect::spotify_access(&refresh).await?;
+            if let Some(next) = next {
+                settings::set_secret("spotifyRefreshToken", &next)?;
+            }
+            creds.spotify_access_token = access;
+        }
+    }
+    // Signed in to SoundCloud: the same, through Deckprep's helper.
+    if url.contains("soundcloud.com") {
+        if let Some(refresh) = Some(settings::secret_if_saved("soundcloudRefreshToken")).filter(|r| !r.is_empty()) {
+            let (access, next) = deckprep_core::connect::soundcloud_access(&refresh).await?;
+            if let Some(next) = next {
+                settings::set_secret("soundcloudRefreshToken", &next)?;
+            }
+            creds.soundcloud_access_token = access;
+        }
+    }
     let client = metadata::client();
     progress(&app, "playlist", 0, 1, "");
     let (name, remote) = metadata::import_playlist(&client, &url, &creds).await?;
@@ -719,7 +964,7 @@ fn remove_playlist(state: State<AppState>, id: String) {
 #[tauri::command]
 async fn ai_names(app: AppHandle, ids: Vec<String>) -> Result<Vec<TrackItem>, String> {
     let state = app.state::<AppState>();
-    let provider = ai_provider(&app);
+    let provider = ai_provider_now(&app).await?;
     let items: Vec<(String, ai::Item)> = state
         .library
         .lock()
@@ -791,6 +1036,7 @@ pub fn run() {
             apply_material(&window, true);
             let glass = app.state::<AppState>().settings.lock().unwrap().glass;
             apply_material(&window, glass);
+            apply_theme(app.handle());
             // macOS: native Settings, toolbar and SF Symbols, through the Swift package.
             #[cfg(target_os = "macos")]
             {
@@ -822,6 +1068,12 @@ pub fn run() {
             update_track,
             update_tracks,
             revert_track,
+            set_cues,
+            suggest_cues,
+            connect_ai,
+            connect_spotify,
+            connect_soundcloud,
+            show_about,
             analyze_tracks,
             lookup_tracks,
             apply_candidate,

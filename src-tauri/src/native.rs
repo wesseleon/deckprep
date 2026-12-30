@@ -19,6 +19,8 @@ unsafe extern "C" {
     fn dp_toolbar_install(window: *mut c_void);
     fn dp_toolbar_update(json: *const c_char);
     fn dp_tour_show(json: *const c_char);
+    fn dp_about_show(json: *const c_char);
+    fn dp_set_accent(name: *const c_char);
     fn dp_inspector_update(json: *const c_char);
     fn dp_apple_ai_status() -> *mut c_char;
     fn dp_apple_ai_ask(prompt: *const c_char, token: u64, reply: Reply);
@@ -78,6 +80,15 @@ pub fn toolbar_install(ns_window: *mut c_void) {
 
 pub fn tour_show(view: &serde_json::Value) {
     unsafe { dp_tour_show(cstr(&view.to_string()).as_ptr()) }
+}
+
+/// The app's own accent colour for the native parts; "system" follows the Mac.
+pub fn set_accent(name: &str) {
+    unsafe { dp_set_accent(cstr(name).as_ptr()) }
+}
+
+pub fn about_show(view: &serde_json::Value) {
+    unsafe { dp_about_show(cstr(&view.to_string()).as_ptr()) }
 }
 
 pub fn inspector_update(view: &serde_json::Value) {

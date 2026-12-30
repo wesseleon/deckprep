@@ -1,0 +1,10 @@
+# Deckprep's sign-in helper on Cloudflare Workers. It holds the SoundCloud client secret,
+# which can't ship in an open-source app. Deploy: see README.md.
+name = "deckprep-auth"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Public: SoundCloud shows it in every sign-in link. The secret is set with
+# `npx wrangler secret put SOUNDCLOUD_CLIENT_SECRET` and never lives in this file.
+SOUNDCLOUD_CLIENT_ID = ""

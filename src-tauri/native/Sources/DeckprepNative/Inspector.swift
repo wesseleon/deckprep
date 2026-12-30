@@ -9,6 +9,7 @@ struct IFrame: Codable { let x, y, width, height: Double }
 struct IKey: Codable, Hashable { let value, label: String }
 struct IRow: Codable, Hashable { let label, value: String; var check: String? }
 struct INotice: Codable, Hashable { let tone, text: String }
+struct ICue: Codable, Hashable { let slot: Int; let letter, time, comment: String; var ms: Double? = nil }
 struct ICand: Codable, Hashable { let index: Int; let title, detail, source: String; let pct: Int; let art: String? }
 
 struct IOne: Codable {
@@ -23,6 +24,13 @@ struct IOne: Codable {
     let notices: [INotice]
     let file: [IRow]
     let skip: Bool
+    var cues: [ICue]? = nil
+    var cueLoaded: Bool? = nil
+    /// This track is the one playing (not paused).
+    var playing: Bool? = nil
+    var cueFree: Bool? = nil
+    var durationMs: Double? = nil
+    var cueChecking: String? = nil
 }
 
 struct IMany: Codable {
@@ -137,7 +145,7 @@ final class InspectorModel: ObservableObject {
 final class InspectorController {
     static let shared = InspectorController()
     let model = InspectorModel()
-    private var host: NSHostingView<InspectorRoot>?
+    private var host: InspectorHost?
 
     func update(_ data: Data) {
         guard let v = try? JSONDecoder().decode(IView.self, from: data) else { return }
@@ -146,7 +154,7 @@ final class InspectorController {
             return
         }
         if host == nil {
-            let h = NSHostingView(rootView: InspectorRoot(m: model))
+            let h = InspectorHost(rootView: AccentTinted(content: InspectorRoot(m: model)))
             if #available(macOS 13, *) { h.sizingOptions = [] }
             h.autoresizingMask = [.minXMargin, .height]
             cv.addSubview(h, positioned: .above, relativeTo: nil)
@@ -158,6 +166,35 @@ final class InspectorController {
         let frame = NSRect(x: f.x, y: y, width: f.width, height: f.height)
         if h.frame != frame { h.frame = frame }
         model.apply(v)
+    }
+}
+
+/// The inspector floats over the web view, whose tooltips cover the whole window: the last
+/// web tooltip (say, a format cell's) would stay up over the inspector and hide its own.
+/// Moving the pointer here tells the web view too, so it finds nothing with a tooltip under
+/// it (the inspector's empty placeholder) and lets the inspector's tooltips show.
+final class InspectorHost: NSHostingView<AccentTinted<InspectorRoot>> {
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+    private var web: NSView? {
+        func isWeb(_ v: NSView) -> Bool { String(describing: type(of: v)).contains("WKWebView") }
+        guard let sv = superview else { return nil }
+        // Either the web view is the content view itself, or one of its subviews.
+        return isWeb(sv) ? sv : sv.subviews.first { $0 !== self && isWeb($0) }
+    }
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        web?.mouseMoved(with: event)
+    }
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        web?.mouseMoved(with: event)
     }
 }
 
@@ -216,6 +253,22 @@ private struct Cover: View {
             .frame(width: 190, height: 190)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+            // A glow in the cover's own colours, as in Music and Spotify: the cover again,
+            // blown up and blurred behind it.
+            .background {
+                if let img = image {
+                    Image(nsImage: img).resizable().scaledToFill()
+                        .frame(width: 190, height: 190)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .scaleEffect(1.2)
+                        .blur(radius: 44)
+                        .saturation(1.15)
+                        .opacity(0.35)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .animation(.easeInOut(duration: 0.35), value: t.art)
             .onDrop(of: [.fileURL, .image], isTargeted: nil) { m.takeCover(from: $0) }
             .contextMenu {
                 Button("Choose Cover…") { m.op("chooseArt") }
@@ -234,18 +287,39 @@ private struct Cover: View {
                 Text(t.meta).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
             }
             HStack(spacing: 14) {
-                Button { m.op("play") } label: { Label("Play", systemImage: "play.fill") }
-                Button { m.op("chooseArt") } label: { Label("Choose Cover", systemImage: "photo") }
-                if t.art != nil {
-                    Button { m.op("clearArt") } label: {
-                        Label(t.artNew ? "Undo New Cover" : "Remove Cover", systemImage: t.artNew ? "arrow.uturn.backward" : "trash")
+                let playing = t.playing ?? false
+                Button { m.op("play") } label: {
+                    Label(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill")
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .help(playing ? "Pause" : "Play")
+                .buttonStyle(Hovered(shape: Circle()))
+                .coverGroup(Circle())
+                // The cover's own buttons sit together, like a toolbar group, so the trash
+                // reads as "remove this cover", not "delete the song".
+                HStack(spacing: 0) {
+                    Button { m.op("chooseArt") } label: {
+                        Label("Choose Cover", systemImage: "photo").frame(width: 40, height: 28).contentShape(Capsule())
+                    }
+                    .help("Choose a cover…")
+                    if t.art != nil {
+                        Divider().frame(height: 16)
+                        Button { m.op("clearArt") } label: {
+                            Label(t.artNew ? "Undo New Cover" : "Remove Cover", systemImage: t.artNew ? "arrow.uturn.backward" : "trash")
+                                .frame(width: 40, height: 28).contentShape(Capsule())
+                        }
+                        .help(t.artNew ? "Undo the new cover" : "Remove the cover (the song stays)")
                     }
                 }
+                .buttonStyle(Hovered(shape: Capsule()))
+                // An inset like the toolbar's groups: the hovered button sits inside the capsule.
+                .padding(3)
+                .coverGroup(Capsule())
             }
             .labelStyle(.iconOnly)
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 15, weight: .medium))
             .controlSize(.large)
-            .inspectorGlass()
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
@@ -255,11 +329,13 @@ private struct Cover: View {
 }
 
 private extension View {
-    @ViewBuilder func inspectorGlass() -> some View {
+    /// A capsule of glass (or a bordered capsule before macOS 26) around grouped buttons.
+    /// Same height for the round play button and the cover group, so they line up.
+    @ViewBuilder func coverGroup<S: InsettableShape>(_ shape: S) -> some View {
         if #available(macOS 26, *) {
-            self.buttonStyle(.glass).buttonBorderShape(.circle)
+            self.glassEffect(.regular.interactive(), in: shape)
         } else {
-            self.buttonStyle(.bordered)
+            self.background(.regularMaterial, in: shape).overlay(shape.strokeBorder(.separator))
         }
     }
 }
@@ -316,6 +392,25 @@ private struct OneTrack: View {
                     }
                 }
                 field("label", "Label")
+            }
+            Section {
+                HotCuePads(m: m, t: t)
+                HStack {
+                    Button((t.cues ?? []).isEmpty ? "Suggest Hot Cues" : "Suggest Again") { m.op("suggestCues") }
+                        .help("Sets A–H at the intro, drops, breakdowns and outro, found from the beat grid and waveform")
+                    Spacer()
+                    if let c = t.cueChecking {
+                        Button("Stop Check (\(c))") { m.op("quickCheck", ["value": "stop"]) }
+                    } else {
+                        Button("Quick Check") { m.op("quickCheck") }
+                            .help("Plays a few seconds from each hot cue, or from spots through the track")
+                    }
+                }
+            } header: {
+                Text("Hot Cues")
+            } footer: {
+                Text((t.cueLoaded ?? false) ? "Click an empty pad to set it here. Shift-1–8 sets, 1–8 jumps." : "Play the track to set hot cues. Shift-1–8 sets, 1–8 jumps.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Section("More") {
                 field("comment", "Comment")
@@ -449,5 +544,110 @@ private struct ManyTracks: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Hot cues A–H as the players show them: eight pads, and where each sits in the track.
+private struct HotCuePads: View {
+    @ObservedObject var m: InspectorModel
+    let t: IOne
+    private static let letters = Array("ABCDEFGH").map(String.init)
+    private var loaded: Bool { t.cueLoaded ?? false }
+
+    var body: some View {
+        let cues = Dictionary(uniqueKeysWithValues: (t.cues ?? []).map { ($0.slot, $0) })
+        VStack(spacing: 10) {
+            if let d = t.durationMs, d > 0, !(t.cues ?? []).isEmpty {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.quaternary).frame(height: 4)
+                        ForEach(t.cues ?? [], id: \.slot) { c in
+                            Text(c.letter)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Self.ink(c.slot))
+                                .frame(width: 14, height: 14)
+                                .background(Self.colour(c.slot), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                .offset(x: max(0, min(g.size.width - 14, g.size.width * CGFloat((c.ms ?? 0) / d) - 7)))
+                        }
+                    }
+                    .frame(height: 14)
+                }
+                .frame(height: 14)
+                .accessibilityHidden(true)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(1...8, id: \.self) { slot in
+                    pad(slot, cues[slot])
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Hot cues A–H each in their own colour, as on the players' pads (the same as the export writes).
+    static let colours: [UInt32] = [0xEA2C2C, 0xF8821A, 0xF1E315, 0x30D25A, 0x1FA3F5, 0x5A4FF5, 0xC147EB, 0xF54FA6]
+    static func colour(_ slot: Int) -> Color {
+        let v = colours[(max(1, slot) - 1) % 8]
+        return Color(red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+    /// Dark letters on the yellow pad, which white can't be read on.
+    static func ink(_ slot: Int) -> Color { slot == 3 ? Color(white: 0.11) : .white }
+
+    @ViewBuilder private func pad(_ slot: Int, _ c: ICue?) -> some View {
+        let letter = Self.letters[slot - 1]
+        Button {
+            if c != nil { m.op("jumpCue", ["slot": slot]) } else { m.op("setCue", ["slot": slot]) }
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(letter).font(.caption.weight(.bold))
+                Text(c?.time ?? "–").font(.caption2).monospacedDigit().lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .padding(.horizontal, 7)
+            .foregroundStyle(c != nil ? Self.ink(slot) : Color.secondary)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(c != nil ? AnyShapeStyle(Self.colour(slot).gradient) : AnyShapeStyle(.quaternary))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(c == nil && !loaded)
+        .opacity(c == nil && !loaded ? 0.55 : 1)
+        .help(c.map { "Hot cue \(letter) at \($0.time)\($0.comment.isEmpty ? "" : " · \($0.comment)"). Click to play from here." } ?? (loaded ? "Set hot cue \(letter) here" : "Play the track to set hot cue \(letter)"))
+        .contextMenu {
+            if c != nil {
+                Button("Play from Here") { m.op("jumpCue", ["slot": slot]) }
+                Button("Set Here Instead") { m.op("setCue", ["slot": slot]) }.disabled(!loaded)
+                Divider()
+                Button("Remove Hot Cue \(letter)") { m.op("clearCue", ["slot": slot]) }
+            } else {
+                Button("Set Hot Cue \(letter) Here") { m.op("setCue", ["slot": slot]) }.disabled(!loaded)
+            }
+        }
+        .accessibilityLabel(c.map { "Hot cue \(letter), \($0.time)" } ?? "Hot cue \(letter), not set")
+    }
+}
+
+
+/// A plain icon button that lights up under the pointer and darkens when pressed,
+/// for buttons drawn on glass (the glass itself has no hover of its own here).
+private struct Hovered<S: Shape>: ButtonStyle {
+    let shape: S
+    func makeBody(configuration: Configuration) -> some View {
+        Highlight(configuration: configuration, shape: shape)
+    }
+    final class Hover: ObservableObject { @Published var on = false }
+    struct Highlight: View {
+        let configuration: Configuration
+        let shape: S
+        @StateObject private var h = Hover()
+        var body: some View {
+            configuration.label
+                .foregroundStyle(.primary)
+                .background(shape.fill(Color.primary.opacity(configuration.isPressed ? 0.18 : h.on ? 0.1 : 0)))
+                .onHover { h.on = $0 }
+                .animation(.easeOut(duration: 0.12), value: h.on)
+        }
     }
 }

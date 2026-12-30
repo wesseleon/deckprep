@@ -21,6 +21,10 @@ pub struct Credentials {
     pub spotify_client_secret: String,
     pub soundcloud_client_id: String,
     pub soundcloud_client_secret: String,
+    /// Signed in to SoundCloud: a fresh access token (from the saved refresh token).
+    pub soundcloud_access_token: String,
+    /// A Spotify access token from signing in (Settings → Services); used before the client ID and secret.
+    pub spotify_access_token: String,
 }
 
 pub fn client() -> reqwest::Client {
@@ -255,15 +259,12 @@ pub async fn import_playlist(c: &reqwest::Client, link: &str, creds: &Credential
             [k, id, ..] if *k == "playlist" || *k == "album" => (*k, *id),
             _ => return Err("Paste a Spotify playlist or album link".into()),
         };
-        if !creds.spotify_client_id.is_empty() && !creds.spotify_client_secret.is_empty() {
+        if !creds.spotify_access_token.is_empty() || (!creds.spotify_client_id.is_empty() && !creds.spotify_client_secret.is_empty()) {
             return spotify_api(c, kind, id, creds).await;
         }
         return spotify_embed(c, kind, id).await;
     }
     if host.ends_with("soundcloud.com") {
-        if creds.soundcloud_client_id.is_empty() || creds.soundcloud_client_secret.is_empty() {
-            return Err("SoundCloud needs your own API app. Add its client ID and secret in Settings → Services.".into());
-        }
         return soundcloud(c, link, creds).await;
     }
     if host.ends_with("deezer.com") {
@@ -341,7 +342,7 @@ fn spotify_track(t: &Value, album: Option<&Value>) -> RemoteTrack {
 }
 
 async fn spotify_api(c: &reqwest::Client, kind: &str, id: &str, creds: &Credentials) -> Result<(String, Vec<RemoteTrack>), String> {
-    let token = spotify_token(c, creds).await?;
+    let token = if creds.spotify_access_token.is_empty() { spotify_token(c, creds).await? } else { creds.spotify_access_token.clone() };
     let get = |url: String| {
         let token = token.clone();
         async move {
@@ -411,23 +412,181 @@ async fn spotify_embed(c: &reqwest::Client, kind: &str, id: &str) -> Result<(Str
     Ok((name, tracks))
 }
 
+/// Signed in: your account (private playlists too). Your own API app: its app token.
+/// Neither: Deckprep's helper, for public links.
 async fn soundcloud(c: &reqwest::Client, link: &str, creds: &Credentials) -> Result<(String, Vec<RemoteTrack>), String> {
-    let r = c
-        .post("https://secure.soundcloud.com/oauth/token")
-        .basic_auth(&creds.soundcloud_client_id, Some(&creds.soundcloud_client_secret))
-        .form(&[("grant_type", "client_credentials")])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let v = if !creds.soundcloud_access_token.is_empty() {
+        soundcloud_resolve(c, link, &creds.soundcloud_access_token).await?
+    } else if !creds.soundcloud_client_id.is_empty() && !creds.soundcloud_client_secret.is_empty() {
+        let r = c
+            .post("https://secure.soundcloud.com/oauth/token")
+            .basic_auth(&creds.soundcloud_client_id, Some(&creds.soundcloud_client_secret))
+            .form(&[("grant_type", "client_credentials")])
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let v: Value = r.json().await.map_err(|e| e.to_string())?;
+        let token = v["access_token"].as_str().ok_or("SoundCloud didn't accept the client ID and secret")?.to_string();
+        soundcloud_resolve(c, link, &token).await?
+    } else if crate::connect::soundcloud_ready() {
+        crate::connect::soundcloud_public(link).await?
+    } else if soundcloud_is_track(link) {
+        return soundcloud_oembed(c, link).await;
+    } else {
+        return Err("SoundCloud doesn’t let apps read playlists without its approval. Open the playlist on soundcloud.com, select the track list, copy it and paste it here instead.".into());
+    };
+    soundcloud_list(&v)
+}
+
+/// A link to one track ("soundcloud.com/artist/track"), not a set, profile page or the like.
+fn soundcloud_is_track(link: &str) -> bool {
+    let Ok(u) = url::Url::parse(link) else { return false };
+    let segs: Vec<&str> = u.path_segments().map(|s| s.filter(|p| !p.is_empty()).collect()).unwrap_or_default();
+    const NOT_TRACKS: [&str; 10] = ["sets", "likes", "tracks", "albums", "reposts", "popular-tracks", "followers", "following", "comments", "playlists"];
+    segs.len() == 2 && !NOT_TRACKS.contains(&segs[1]) && !["discover", "search", "you", "charts", "upload", "stations"].contains(&segs[0])
+}
+
+/// One track through SoundCloud's public embed info (no key): title, artist and cover.
+/// Its title reads "Title by Uploader"; a title of the form "Artist - Title" wins.
+async fn soundcloud_oembed(c: &reqwest::Client, link: &str) -> Result<(String, Vec<RemoteTrack>), String> {
+    let mut url = url::Url::parse("https://soundcloud.com/oembed").unwrap();
+    url.query_pairs_mut().append_pair("format", "json").append_pair("url", link);
+    let r = c.get(url).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(if r.status() == reqwest::StatusCode::NOT_FOUND { "SoundCloud can’t find that track. Is it private?".into() } else { format!("SoundCloud: {}", r.status()) });
+    }
     let v: Value = r.json().await.map_err(|e| e.to_string())?;
-    let token = v["access_token"].as_str().ok_or("SoundCloud didn't accept the client ID and secret")?.to_string();
+    let author = s(&v, &["author_name"]);
+    let full = s(&v, &["title"]);
+    let title = full.strip_suffix(&format!(" by {author}")).unwrap_or(&full).trim().to_string();
+    let (artist, title) = split_artist_title(&title).unwrap_or((author, title));
+    let track = RemoteTrack {
+        source: "soundcloud".into(),
+        tags: Tags { title: title.clone(), artist, ..Default::default() },
+        duration: None,
+        artwork_url: Some(s(&v, &["thumbnail_url"])).filter(|u| !u.is_empty()),
+        url: Some(link.to_string()),
+    };
+    Ok((title, vec![track]))
+}
+
+/// "Artist - Title" (any dash with spaces around it) as its two halves.
+pub fn split_artist_title(line: &str) -> Option<(String, String)> {
+    for sep in [" - ", " – ", " — ", " -- "] {
+        if let Some((a, t)) = line.split_once(sep) {
+            let (a, t) = (a.trim(), t.trim());
+            if !a.is_empty() && !t.is_empty() {
+                return Some((a.to_string(), t.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// A tracklist pasted as text: copied from a SoundCloud playlist page, a tracklist site or
+/// typed. Reads "Artist - Title" lines, and SoundCloud's own rows (number, uploader, title);
+/// leaves out play counts, times and button labels. Only artist and title.
+pub fn parse_tracklist(text: &str) -> Vec<RemoteTrack> {
+    let noise = regex::Regex::new(r"(?ix)^(
+        \d+([.,]\d+)?\s*[km]?            # play counts: 1,234 · 12.3K
+        | \d{1,2}:\d{2}(:\d{2})?         # times
+        | \d+\s*(tracks?|likes?|reposts?|plays?|comments?|followers?)
+        | play | pause | like | liked | repost | share | copy\ link | more | follow | following
+        | add\ to\ next\ up | add\ to\ playlist | station | view\ all\ tracks | \#\S+
+        | \d+\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago
+        )$").unwrap();
+    let numbered = regex::Regex::new(r"^(\d{1,3})[.)]?\s*(.*)$").unwrap();
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let mut out: Vec<RemoteTrack> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |artist: String, title: String, out: &mut Vec<RemoteTrack>| {
+        let (artist, title) = (artist.trim().to_string(), title.trim().to_string());
+        if title.is_empty() || !seen.insert(format!("{}\u{1f}{}", artist.to_lowercase(), title.to_lowercase())) {
+            return;
+        }
+        out.push(RemoteTrack { source: "pasted".into(), tags: Tags { artist, title, ..Default::default() }, duration: None, artwork_url: None, url: None });
+    };
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        // "1. Artist - Title" or "1 Artist - Title" on one line.
+        if let Some(m) = numbered.captures(line) {
+            let rest = m.get(2).map_or("", |x| x.as_str()).trim();
+            if !rest.is_empty() {
+                if let Some((a, t)) = split_artist_title(rest) {
+                    push(a, t, &mut out);
+                    i += 1;
+                    continue;
+                }
+            } else {
+                // SoundCloud's row: the number alone, then uploader and title.
+                let next: Vec<&str> = lines[i + 1..].iter().copied().filter(|l| !noise.is_match(l) && *l != "-" && *l != "–").take(2).collect();
+                if next.len() == 2 && numbered.captures(next[0]).map_or(true, |c| !c.get(2).map_or("", |x| x.as_str()).is_empty()) {
+                    let (uploader, title) = (next[0], next[1]);
+                    let (a, t) = split_artist_title(title).unwrap_or((uploader.to_string(), title.to_string()));
+                    push(a, t, &mut out);
+                    // Skip past the title line.
+                    let mut taken = 0;
+                    while i + 1 < lines.len() && taken < 2 {
+                        i += 1;
+                        if !noise.is_match(lines[i]) && lines[i] != "-" && lines[i] != "–" {
+                            taken += 1;
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        if !noise.is_match(line) {
+            if let Some((a, t)) = split_artist_title(line) {
+                push(a, t, &mut out);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Resolves a link with a token; a playlist gets all its tracks, page by page.
+async fn soundcloud_resolve(c: &reqwest::Client, link: &str, token: &str) -> Result<Value, String> {
+    let auth = format!("OAuth {token}");
     let mut url = url::Url::parse("https://api.soundcloud.com/resolve").unwrap();
     url.query_pairs_mut().append_pair("url", link);
-    let r = c.get(url).header("Authorization", format!("OAuth {token}")).send().await.map_err(|e| e.to_string())?;
+    let r = c.get(url).header("Authorization", &auth).send().await.map_err(|e| e.to_string())?;
+    if r.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("SoundCloud signed you out. Sign in again in Settings → Services.".into());
+    }
     if !r.status().is_success() {
         return Err(format!("SoundCloud: {}", r.status()));
     }
-    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+    let mut v: Value = r.json().await.map_err(|e| e.to_string())?;
+    if v["kind"] == "playlist" {
+        if let Some(id) = v["id"].as_i64() {
+            let mut all = vec![];
+            let mut next = Some(format!("https://api.soundcloud.com/playlists/{id}/tracks?limit=200&linked_partitioning=true"));
+            while let Some(u) = next.take().filter(|u| u.starts_with("https://api.soundcloud.com/") && all.len() < 2000) {
+                let r = c.get(&u).header("Authorization", &auth).send().await.map_err(|e| e.to_string())?;
+                if !r.status().is_success() {
+                    break;
+                }
+                let page: Value = r.json().await.map_err(|e| e.to_string())?;
+                if let Some(list) = page.as_array() {
+                    all.extend(list.iter().cloned());
+                } else {
+                    all.extend(page["collection"].as_array().cloned().unwrap_or_default());
+                    next = page["next_href"].as_str().map(str::to_string);
+                }
+            }
+            if !all.is_empty() {
+                v["tracks"] = Value::Array(all);
+            }
+        }
+    }
+    Ok(v)
+}
+
+fn soundcloud_list(v: &Value) -> Result<(String, Vec<RemoteTrack>), String> {
     let name = s(&v, &["title"]);
     let list = if v["kind"] == "track" { vec![v.clone()] } else { v["tracks"].as_array().cloned().unwrap_or_default() };
     let tracks = list
@@ -480,6 +639,10 @@ pub fn match_playlist(name: &str, source: &str, link: &str, remote: Vec<RemoteTr
                 taken.insert(i);
                 let t = &mut tracks[i];
                 ids.push(t.id.clone());
+                // A pasted line knows only artist and title: it finds the file, nothing more.
+                if r.source == "pasted" {
+                    continue;
+                }
                 let cand = Candidate { source: r.source.clone(), tags: r.tags.clone(), duration: r.duration, artwork_url: r.artwork_url.clone(), score, url: r.url.clone() };
                 t.candidates.retain(|c| !(c.source == cand.source && c.url == cand.url));
                 t.candidates.insert(0, cand);
@@ -488,4 +651,37 @@ pub fn match_playlist(name: &str, source: &str, link: &str, remote: Vec<RemoteTr
         }
     }
     Playlist { id: format!("{source}:{link}"), name: name.to_string(), source: source.to_string(), url: Some(link.to_string()), track_ids: ids, missing }
+}
+
+#[cfg(test)]
+mod tracklist_tests {
+    use super::*;
+    fn pairs(t: &str) -> Vec<(String, String)> {
+        parse_tracklist(t).into_iter().map(|r| (r.tags.artist, r.tags.title)).collect()
+    }
+    #[test]
+    fn reads_dash_lines_and_numbered_lines() {
+        let got = pairs("My set\n1. Daft Punk - Around The World\n02) Chlär – Body Control Officer\nEdvvin - Latino Activo\n3:45\n\nEdvvin - Latino Activo");
+        assert_eq!(got, vec![
+            ("Daft Punk".into(), "Around The World".into()),
+            ("Chlär".into(), "Body Control Officer".into()),
+            ("Edvvin".into(), "Latino Activo".into()),
+        ]);
+    }
+    #[test]
+    fn reads_soundcloud_rows() {
+        let page = "1\nYanamaste\nAu Revoir\n12.3K\n2\nSeigg\nIntore\n1,204\n3\nDJ SWISHERMAN\nDanny Wabbit - Let Me Fix This\nPlay\nLike";
+        assert_eq!(pairs(page), vec![
+            ("Yanamaste".into(), "Au Revoir".into()),
+            ("Seigg".into(), "Intore".into()),
+            ("Danny Wabbit".into(), "Let Me Fix This".into()),
+        ]);
+    }
+    #[test]
+    fn knows_track_links() {
+        assert!(soundcloud_is_track("https://soundcloud.com/disintegratedd/edvvin-wanna-see-you-again"));
+        assert!(!soundcloud_is_track("https://soundcloud.com/disintegratedd/sets/mix"));
+        assert!(!soundcloud_is_track("https://soundcloud.com/disintegratedd"));
+        assert!(!soundcloud_is_track("https://soundcloud.com/you/likes"));
+    }
 }

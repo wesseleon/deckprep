@@ -18,6 +18,7 @@ interface Props {
 const STAGE: Record<string, string> = {
   "export-tracks": "Preparing tracks",
   "export-library": "Writing the library",
+  "export-engine": "Writing the Engine DJ library",
   "export-done": "Done",
 };
 
@@ -52,6 +53,7 @@ export function ApplyDialog({ library, settings, progress, report, error, runnin
           {report.tagsWritten > 0 && <li>Tags written to {report.tagsWritten} files</li>}
           {report.converted > 0 && <li>{report.converted} converted</li>}
           {report.copied > 0 && <li>{report.copied} copied</li>}
+          {report.engineTracks != null && <li>Engine DJ library written for Denon and Numark players ({report.engineTracks} tracks)</li>}
           {report.backup && <li>The previous library is backed up in PIONEER/DECKPREP</li>}
         </ul>
         {report.errors.length > 0 && (

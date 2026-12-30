@@ -11,12 +11,16 @@ path = "src/bin/cli.rs"
 
 [dependencies]
 cdj-export = { path = "../cdj-export" }
+engine-export = { path = "../engine-export" }
 beatgrid = "0.1"
 lofty = "0.26"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
+sha2 = "0.10"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 rayon = "1"
 walkdir = "2"

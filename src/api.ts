@@ -81,7 +81,32 @@ export interface TrackItem {
   convertTo: string | null;
   skip: boolean;
   error: string | null;
+  /** Cues as the stick has them now, and as they will be written. Slot 1–8 is hot cue A–H, 0 a memory cue. */
+  currentCues: CuePoint[];
+  cues: CuePoint[];
 }
+
+export interface CuePoint {
+  slot: number;
+  ms: number;
+  loopEndMs: number | null;
+  comment: string;
+  color: number;
+}
+
+export const HOT_CUE_LETTERS = "ABCDEFGH";
+
+/** Hot cue A–H in its own colour, from the tokens; yellow (C) gets dark letters. */
+export const hotCueStyle = (slot: number) =>
+  ({ "--hot-cue": `var(--hot-cue-${slot})`, ...(slot === 3 ? { "--hot-cue-ink": "var(--hot-cue-ink-dark)" } : {}) }) as import("react").CSSProperties;
+
+export const cuesChanged = (t: TrackItem) => JSON.stringify(t.cues ?? []) !== JSON.stringify(t.currentCues ?? []);
+
+/** A cue time as the players show it: m:ss.t */
+export const formatCue = (ms: number) => {
+  const s = ms / 1000;
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+};
 
 export interface RemoteTrack {
   source: string;
@@ -94,7 +119,7 @@ export interface RemoteTrack {
 export interface Playlist {
   id: string;
   name: string;
-  source: "folder" | "spotify" | "soundcloud" | "deezer" | "stick";
+  source: "folder" | "spotify" | "soundcloud" | "deezer" | "stick" | "pasted";
   url: string | null;
   trackIds: string[];
   missing: RemoteTrack[];
@@ -130,6 +155,8 @@ export interface Settings {
   keyNotation: "camelot" | "musical";
   folderPlaylists: boolean;
   retireOneLibrary: boolean;
+  /** Also write an Engine DJ library (Denon, Numark). */
+  engineLibrary: boolean;
   output: OutputOptions;
   minBpm: number;
   maxBpm: number;
@@ -142,6 +169,8 @@ export interface Settings {
   filePattern: string;
   folderPattern: string;
   theme: "system" | "light" | "dark";
+  /** "system", or one of ACCENTS. */
+  accent: string;
   checkUpdates: boolean;
   glass: boolean;
   online: boolean;
@@ -150,7 +179,7 @@ export interface Settings {
   recent: string[];
 }
 
-export type SecretName = "spotifyClientSecret" | "soundcloudClientSecret" | "anthropicApiKey" | "openaiApiKey" | "geminiApiKey" | "mistralApiKey" | "customApiKey" | "omlxApiKey";
+export type SecretName = "chatgptLogin" | "spotifyRefreshToken" | "soundcloudRefreshToken" | "spotifyClientSecret" | "soundcloudClientSecret" | "anthropicApiKey" | "openaiApiKey" | "geminiApiKey" | "mistralApiKey" | "customApiKey" | "omlxApiKey" | "openrouterApiKey";
 
 export interface SettingsView {
   settings: Settings;
@@ -158,6 +187,8 @@ export interface SettingsView {
   version: string;
   /** macOS 26+ has Liquid Glass. */
   glassSupported: boolean;
+  /** This build can sign in to SoundCloud. */
+  soundcloudSignIn: boolean;
 }
 
 export interface Volume {
@@ -173,6 +204,7 @@ export interface Report {
   copied: number;
   converted: number;
   playlists: number;
+  engineTracks: number | null;
   errors: [string, string][];
   backup: string | null;
   destination: string;
@@ -200,6 +232,8 @@ export const api = {
   openLibrary: (path: string) => invoke<LibraryView>("open_library", { path }),
   getLibrary: () => invoke<LibraryView>("get_library"),
   updateTrack: (id: string, proposed: Tags, skip: boolean) => invoke<TrackItem>("update_track", { id, proposed, skip }),
+  setCues: (id: string, cues: CuePoint[]) => invoke<TrackItem>("set_cues", { id, cues }),
+  suggestCues: (id: string) => invoke<TrackItem>("suggest_cues", { id }),
   updateTracks: (ids: string[], field: keyof Tags | "skip", value: unknown) => invoke<TrackItem[]>("update_tracks", { ids, field, value }),
   revertTrack: (id: string) => invoke<TrackItem>("revert_track", { id }),
   analyze: (ids: string[]) => invoke<void>("analyze_tracks", { ids }),
@@ -208,6 +242,11 @@ export const api = {
   setArtwork: (id: string, source: string) => invoke<TrackItem>("set_artwork", { id, source }),
   setArtworkData: (id: string, bytes: Uint8Array) => invoke<TrackItem>("set_artwork_data", { id, bytes: Array.from(bytes) }),
   testAi: () => invoke<string>("test_ai"),
+  /** Spotify sign-in in the browser; the token goes to the keychain. */
+  connectSpotify: () => invoke<void>("connect_spotify"),
+  connectSoundCloud: () => invoke<void>("connect_soundcloud"),
+  /** One-click AI: "openrouter" signs in in the browser, "local" finds Ollama or LM Studio. */
+  connectAi: (provider: "openrouter" | "local" | "chatgpt") => invoke<string>("connect_ai", { provider }),
   nativeToolbar: (state: unknown) => invoke<void>("native_toolbar", { state }),
   nativeInspector: (view: unknown) => invoke<void>("native_inspector", { view }),
   clearArtwork: (id: string) => invoke<TrackItem>("clear_artwork", { id }),
@@ -242,7 +281,7 @@ export type Need = "ready" | "pending" | "process";
 export function needOf(t: TrackItem): Need {
   if (t.skip) return "ready";
   if (t.status !== "ready" || t.fixExtension || t.convertTo) return "process";
-  if (changedFields(t).length > 0 || t.proposedArt) return "pending";
+  if (changedFields(t).length > 0 || t.proposedArt || cuesChanged(t)) return "pending";
   return "ready";
 }
 
@@ -261,3 +300,16 @@ export function formatDuration(s: number) {
   const m = Math.floor(s / 60);
   return `${m}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 }
+
+/** The macOS accent colours, in System Settings' order, then Deckprep's lime (colours as in tokens.css). */
+export const ACCENTS = [
+  { id: "blue", name: "Blue", color: "#0a84ff" },
+  { id: "purple", name: "Purple", color: "#a550a7" },
+  { id: "pink", name: "Pink", color: "#f74f9e" },
+  { id: "red", name: "Red", color: "#ff5257" },
+  { id: "orange", name: "Orange", color: "#f7821b" },
+  { id: "yellow", name: "Yellow", color: "#ffc600" },
+  { id: "green", name: "Green", color: "#62ba46" },
+  { id: "graphite", name: "Graphite", color: "#8c8c8c" },
+  { id: "deckprep", name: "Deckprep", color: "var(--brand-strong)" },
+] as const;

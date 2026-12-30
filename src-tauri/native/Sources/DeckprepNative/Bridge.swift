@@ -75,3 +75,48 @@ public func dpInspectorUpdate(_ json: UnsafePointer<CChar>) {
     let data = Data(String(cString: json).utf8)
     DispatchQueue.main.async { InspectorController.shared.update(data) }
 }
+
+@_cdecl("dp_about_show")
+public func dpAboutShow(_ json: UnsafePointer<CChar>) {
+    let v = decode(json)
+    DispatchQueue.main.async { AboutPanel.show(v) }
+}
+
+/// The app's accent colour for AppKit and SwiftUI, as macOS does for an app with its own:
+/// the app's AppleAccentColor default (absent = follow the Mac).
+@_cdecl("dp_set_accent")
+public func dpSetAccent(_ name: UnsafePointer<CChar>) {
+    // macOS keeps only its own eight accents per app. Deckprep's lime is the nearest of them
+    // (green) for AppKit controls, and the real lime as the tint of Deckprep's SwiftUI views.
+    let codes: [String: Int] = ["graphite": -1, "red": 0, "orange": 1, "yellow": 2, "green": 3, "deckprep": 3, "blue": 4, "purple": 5, "pink": 6]
+    let id = String(cString: name)
+    let code = codes[id]
+    DispatchQueue.main.async {
+        AppAccent.shared.tint = id == "deckprep" ? AppAccent.brand : nil
+        let d = UserDefaults.standard
+        let now = d.object(forKey: "AppleAccentColor") as? Int
+        guard now != code || (code == nil && d.object(forKey: "AppleAccentColor") != nil) else { return }
+        if let code { d.set(code, forKey: "AppleAccentColor") } else { d.removeObject(forKey: "AppleAccentColor") }
+        // AppKit rereads the accent on this notification and redraws controls in the new colour.
+        DistributedNotificationCenter.default().postNotificationName(.init("AppleColorPreferencesChangedNotification"), object: nil, userInfo: nil, deliverImmediately: true)
+    }
+}
+
+import SwiftUI
+
+/// The tint for Deckprep's SwiftUI views: nil follows the accent AppKit uses.
+final class AppAccent: ObservableObject {
+    static let shared = AppAccent()
+    /// Deckprep's lime (--brand-strong in tokens.css).
+    static let brand = Color(red: 0xa9 / 255, green: 0xd1 / 255, blue: 0x1c / 255)
+    @Published var tint: Color?
+}
+
+/// Applies the app's tint to a view tree.
+struct AccentTinted<V: View>: View {
+    @ObservedObject var accent = AppAccent.shared
+    let content: V
+    var body: some View {
+        if let t = accent.tint { content.tint(t) } else { content }
+    }
+}

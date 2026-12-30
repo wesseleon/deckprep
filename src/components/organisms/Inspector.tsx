@@ -1,7 +1,8 @@
-import { player } from "../../player";
+import { player, usePlayer } from "../../player";
+import { popupMenu } from "../../contextMenu";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, CAMELOT, changedFields, formatDuration, keyLabel, type Settings, type Tags, type TrackItem } from "../../api";
+import { api, CAMELOT, changedFields, cuesChanged, formatCue, HOT_CUE_LETTERS, type CuePoint, formatDuration, keyLabel, type Settings, type Tags, type TrackItem, hotCueStyle } from "../../api";
 import { Badge, Button, Icon, Popup, Switch, TextField } from "../atoms";
 import { CandidateRow, CoverArt, FieldGroup, FormNote, FormRow, FormRows } from "../molecules";
 
@@ -18,6 +19,92 @@ interface Props {
   onArtUrl: (id: string, url: string) => void;
   onClearArt: (id: string) => void;
   onReveal: (path: string) => void;
+  onCues: (id: string, cues: CuePoint[]) => void;
+  onSuggestCues: (id: string) => void;
+}
+
+/** The hot cue edits both inspectors offer. */
+export const hotCues = {
+  list: (t: TrackItem) => (t.cues ?? []).filter((c) => c.slot > 0).sort((a, b) => a.slot - b.slot),
+  freeSlot: (t: TrackItem) => [1, 2, 3, 4, 5, 6, 7, 8].find((n) => !(t.cues ?? []).some((c) => c.slot === n)) ?? null,
+  /** Sets hot cue `slot` (or the next free one) at the playhead; null when the track isn't loaded. */
+  set(t: TrackItem, slot: number | null = null): CuePoint[] | null {
+    const at = player.positionOf(t.id);
+    const n = slot ?? hotCues.freeSlot(t);
+    if (at === null || n === null) return null;
+    const rest = (t.cues ?? []).filter((c) => c.slot !== n);
+    return [...rest, { slot: n, ms: Math.round(at * 1000), loopEndMs: null, comment: "", color: 0 }];
+  },
+  clear: (t: TrackItem, slot: number) => (t.cues ?? []).filter((c) => c.slot !== slot),
+  /** Quick check: a few seconds from each hot cue, or from spots through the track. */
+  check(t: TrackItem) {
+    player.quickCheck(t, hotCues.list(t).map((c) => c.ms / 1000));
+  },
+  jump(t: TrackItem, slot: number) {
+    const c = (t.cues ?? []).find((c) => c.slot === slot);
+    if (c) player.playFrom(t, c.ms / 1000);
+  },
+};
+
+function HotCues({ t, onCues, onSuggest }: { t: TrackItem; onCues: Props["onCues"]; onSuggest: Props["onSuggestCues"] }) {
+  const pl = usePlayer();
+  const loaded = pl.track?.id === t.id;
+  const checking = loaded && pl.checking;
+  const by = new Map(hotCues.list(t).map((c) => [c.slot, c]));
+  const duration = (t.analysis?.duration || t.info.duration) * 1000;
+  return (
+    <FieldGroup title="Hot Cues">
+      <div className="hot-cues">
+        {by.size > 0 && duration > 0 && (
+          <div className="hot-cues__strip" aria-hidden>
+            {[...by.values()].map((c) => (
+              <span key={c.slot} className="hot-cues__mark" style={{ ...hotCueStyle(c.slot), left: `${Math.min(100, (c.ms / duration) * 100)}%` }}>
+                {HOT_CUE_LETTERS[c.slot - 1]}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="hot-cues__pads">
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((slot) => {
+            const c = by.get(slot);
+            const letter = HOT_CUE_LETTERS[slot - 1];
+            return (
+              <button
+                key={slot}
+                type="button"
+                className={c ? "hot-cues__pad hot-cues__pad--set" : "hot-cues__pad"}
+                style={c ? hotCueStyle(slot) : undefined}
+                disabled={!c && !loaded}
+                onClick={() => {
+                  if (c) return hotCues.jump(t, slot);
+                  const next = hotCues.set(t, slot);
+                  if (next) onCues(t.id, next);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (c) popupMenu([{ text: "Play from Here", action: () => hotCues.jump(t, slot) }, { text: "Set Here Instead", enabled: loaded, action: () => { const n = hotCues.set(t, slot); if (n) onCues(t.id, n); } }, "-", { text: `Remove Hot Cue ${letter}`, action: () => onCues(t.id, hotCues.clear(t, slot)) }]).catch(() => {});
+                }}
+                title={c ? `Hot cue ${letter} at ${formatCue(c.ms)}. Click to play from here.` : loaded ? `Set hot cue ${letter} here` : `Play the track to set hot cue ${letter}`}
+                aria-label={c ? `Hot cue ${letter}, ${formatCue(c.ms)}` : `Hot cue ${letter}, not set`}
+              >
+                <strong>{letter}</strong>
+                <span>{c ? formatCue(c.ms) : "–"}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="hot-cues__actions">
+        <Button onClick={() => onSuggest(t.id)} title="Sets A–H at the intro, drops, breakdowns and outro, found from the beat grid and waveform">
+          {by.size ? "Suggest Again" : "Suggest Hot Cues"}
+        </Button>
+        <Button onClick={() => (checking ? player.stopQuickCheck() : hotCues.check(t))} title="Plays a few seconds from each hot cue, or from spots through the track">
+          {checking ? `Stop Check (${checking.at} of ${checking.of})` : "Quick Check"}
+        </Button>
+      </div>
+      <FormNote>{loaded ? "Click an empty pad to set it here." : "Play the track to set hot cues."} Shift-1–8 sets, 1–8 jumps.</FormNote>
+    </FieldGroup>
+  );
 }
 
 type TextKey = "title" | "artist" | "albumArtist" | "album" | "genre" | "label" | "remixer" | "comment" | "isrc";
@@ -35,7 +122,9 @@ function useDraft(t: TrackItem) {
   return [draft, setDraft] as const;
 }
 
-function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onClearArt, onReveal }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
+function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onClearArt, onReveal, onCues, onSuggestCues }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
+  const pl = usePlayer();
+  const playing = pl.track?.id === t.id && pl.playing;
   const [draft, setDraft] = useDraft(t);
   const changed = new Set(changedFields(t));
   const commit = (next: Tags = draft) => {
@@ -109,8 +198,14 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
                 <Icon name={t.proposedArt ? "undo" : "trash"} small />
               </button>
             )}
-            <button type="button" className="info-head__action" onClick={() => player.play(t)} aria-label={`Play ${t.proposed.title || t.fileName}`} title="Play">
-              <Icon name="play" small />
+            <button
+              type="button"
+              className="info-head__action"
+              onClick={() => (pl.track?.id === t.id ? player.toggle() : player.play(t))}
+              aria-label={`${playing ? "Pause" : "Play"} ${t.proposed.title || t.fileName}`}
+              title={playing ? "Pause" : "Play"}
+            >
+              <Icon name={playing ? "pause" : "play"} small />
             </button>
           </div>
         </div>
@@ -126,7 +221,7 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
       <FieldGroup
         title="Track"
         actions={
-          changed.size > 0 || t.proposedArt ? (
+          changed.size > 0 || t.proposedArt || cuesChanged(t) ? (
             <Button variant="plain" onClick={() => onRevert(t.id)} title="Back to the tags in the file">
               Revert
             </Button>
@@ -167,6 +262,7 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           {text("label", "Label")}
         </FormRows>
       </FieldGroup>
+      <HotCues t={t} onCues={onCues} onSuggest={onSuggestCues} />
       <FieldGroup title="More">
         <FormRows>
           {text("comment", "Comment")}
@@ -336,7 +432,7 @@ function parseField(k: string, raw: string): unknown {
 }
 
 /** What the native inspector shows, worded here so the Swift side only lays it out. */
-function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"]) {
+function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"], loadedId: string | null, checking: string | null, playing = false) {
   const keys = [{ value: "", label: "None" }, ...CAMELOT.map((c) => ({ value: c, label: notation === "musical" ? `${keyLabel(c, notation)} (${c})` : `${c} (${keyLabel(c, "musical")})` }))];
   if (tracks.length === 1) {
     const t = tracks[0];
@@ -376,7 +472,13 @@ function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"]) {
         artNew: !!t.proposedArt,
         fields,
         was,
-        canRevert: changed.size > 0 || !!t.proposedArt,
+        canRevert: changed.size > 0 || !!t.proposedArt || cuesChanged(t),
+        cues: hotCues.list(t).map((c) => ({ slot: c.slot, letter: HOT_CUE_LETTERS[c.slot - 1], time: formatCue(c.ms), comment: c.comment, ms: c.ms })),
+        durationMs: (t.analysis?.duration || t.info.duration) * 1000,
+        cueLoaded: loadedId === t.id,
+        playing: loadedId === t.id && playing,
+        cueChecking: loadedId === t.id ? checking : null,
+        cueFree: hotCues.freeSlot(t) !== null,
         candidates: t.candidates.slice(0, 5).map((c, index) => ({
           index,
           title: `${c.tags.artist} – ${c.tags.title}`,
@@ -409,7 +511,7 @@ function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"]) {
   return { keys };
 }
 
-type NativeEvent = { op: string; id?: string; ids?: string[]; field?: string; value?: unknown; index?: number; withArt?: boolean; data?: string; url?: string };
+type NativeEvent = { op: string; id?: string; ids?: string[]; field?: string; value?: unknown; index?: number; withArt?: boolean; data?: string; url?: string; slot?: number };
 
 /** macOS: an empty column in the page, with the SwiftUI inspector laid over it. */
 function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
@@ -454,7 +556,10 @@ function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [p.shown]);
-  const view = useMemo(() => nativeView(p.tracks, p.notation), [p.tracks, p.notation]);
+  const pl = usePlayer();
+  const loadedId = pl.track?.id ?? null;
+  const checking = pl.checking ? `${pl.checking.at} of ${pl.checking.of}` : null;
+  const view = useMemo(() => nativeView(p.tracks, p.notation, loadedId, checking, pl.playing), [p.tracks, p.notation, loadedId, checking, pl.playing]);
   const visible = !p.covered && (p.shown !== false || sliding);
   useEffect(() => {
     if (rect) api.nativeInspector({ visible, frame: rect, busy: p.busy, ...view }).catch(() => {});
@@ -501,10 +606,34 @@ function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
           if (e.id && e.url) q.onArtUrl(e.id, e.url);
           break;
         case "play":
-          if (t) player.play(t);
+          // The button pauses and resumes the track it belongs to; another track starts fresh.
+          if (t && player.loadedId() === t.id) player.toggle();
+          else if (t) player.play(t);
           break;
         case "reveal":
           if (t) q.onReveal(t.path);
+          break;
+        case "addCue": {
+          const next = t && hotCues.set(t);
+          if (t && next) q.onCues(t.id, next);
+          break;
+        }
+        case "setCue": {
+          const next = t && e.slot && hotCues.set(t, e.slot);
+          if (t && next) q.onCues(t.id, next);
+          break;
+        }
+        case "clearCue":
+          if (t && e.slot) q.onCues(t.id, hotCues.clear(t, e.slot));
+          break;
+        case "suggestCues":
+          if (t) q.onSuggestCues(t.id);
+          break;
+        case "quickCheck":
+          if (t) e.value === "stop" ? player.stopQuickCheck() : hotCues.check(t);
+          break;
+        case "jumpCue":
+          if (t && e.slot) hotCues.jump(t, e.slot);
           break;
       }
     });

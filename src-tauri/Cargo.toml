@@ -34,6 +34,7 @@ window-vibrancy = "0.9"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
 deckprep-core = { version = "0.1.0", path = "../crates/deckprep-core" }
+cdj-export = { path = "../crates/cdj-export" }
 rayon = "1"
 dirs = "6"
 base64 = "0.22"

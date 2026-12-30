@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 // The Settings window. One layout, three looks (tokens + platform CSS):
 // macOS: a toolbar of panes in the title bar and grouped forms (HIG, macOS 26+);
 // Windows: a navigation pane and settings cards (Fluent / WinUI 3);
@@ -6,8 +7,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { n, toast } from "../../feedback";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { api, onSettingsChanged, onSettingsPane, type OutputFormat, type SecretName, type Settings, type SettingsView } from "../../api";
-import { Badge, Button, Icon, Popup, Switch, TextField, type IconName } from "../atoms";
+import { ACCENTS, api, onSettingsChanged, onSettingsPane, type OutputFormat, type SecretName, type Settings, type SettingsView } from "../../api";
+import { Badge, Button, ColorDots, Icon, Popup, Switch, TextField, type IconName } from "../atoms";
 import { PrefGroup, PrefRow } from "../molecules";
 import { Toasts } from "./Toasts";
 import { AI } from "../../ai";
@@ -125,6 +126,9 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
     if (theme === "system") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
   }, [view?.settings.theme]);
+  useEffect(() => {
+    document.documentElement.dataset.accent = view?.settings.accent || "system";
+  }, [view?.settings.accent]);
 
   // The window is titled after its pane; on macOS it also grows or shrinks to fit it.
   const label = PANES.find((p) => p.id === pane)?.label ?? "Settings";
@@ -154,6 +158,14 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
   const out = s.output;
   const setOut = (patch: Partial<Settings["output"]>) => set("output", { ...out, ...patch });
   const has = (n: SecretName) => view.secrets.includes(n);
+  const connect = (which: "openrouter" | "local" | "chatgpt") =>
+    api.connectAi(which).then(
+      (p) =>
+        p === "openai"
+          ? toast("success", "You’re using your ChatGPT plan", { detail: "Fix Names counts toward its usage limits. Set a limit for Deckprep at chatgpt.com/settings/usage." })
+          : toast("success", `Connected to ${p === "openrouter" ? "OpenRouter" : p === "ollama" ? "Ollama" : "LM Studio"}`, { detail: "Fix Names uses it now." }),
+      (e) => toast("error", "Not connected", { detail: String(e) }),
+    );
   const chooseDestination = async () => {
     const dir = await open({ directory: true, title: "Choose where to save" });
     if (typeof dir === "string") set("destination", dir);
@@ -225,6 +237,9 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                 <PrefRow title="Set rekordbox’s newer library aside" description="Newer players read exportLibrary.db first. Moving it into the backup makes them read this app’s library.">
                   <Switch label="Set rekordbox’s newer library aside" checked={s.retireOneLibrary} onChange={(v) => set("retireOneLibrary", v)} />
                 </PrefRow>
+                <PrefRow title="Also for Denon and Numark players" description="Writes an Engine DJ library next to rekordbox’s, for players such as the SC6000 and Prime 4. Made for Engine DJ 4; Denon doesn’t support libraries from other apps.">
+                  <Switch label="Also for Denon and Numark players" checked={s.engineLibrary} onChange={(v) => set("engineLibrary", v)} />
+                </PrefRow>
               </PrefGroup>
               <PrefGroup title="Naming">
                 <PrefRow title="Rename files after their tags" description="Files without a title keep their name.">
@@ -271,6 +286,14 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                       { value: "dark", label: "Dark" },
                     ]}
                     onChange={(v) => set("theme", v)}
+                  />
+                </PrefRow>
+                <PrefRow title="Accent color">
+                  <ColorDots
+                    label="Accent color"
+                    value={s.accent || "system"}
+                    options={[{ value: "system", label: "System", color: "var(--accent-system)" }, ...ACCENTS.map((a) => ({ value: a.id, label: a.name, color: a.color }))]}
+                    onChange={(v) => set("accent", v)}
                   />
                 </PrefRow>
               </PrefGroup>
@@ -372,18 +395,51 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                   />
                 </PrefRow>
               </PrefGroup>
-              <PrefGroup title="Spotify" footer="Public playlists of up to 100 tracks need no account. For longer ones, add an app from developer.spotify.com.">
-                <PrefRow title="Client ID">
-                  <TextField className="pref-field" value={s.spotifyClientId} onChange={(e) => set("spotifyClientId", e.target.value.trim())} aria-label="Spotify client ID" />
+              <PrefGroup title="Spotify" footer="Public playlists of up to 100 tracks need no account. Sign in for longer and private ones.">
+                <PrefRow title="Account" description={has("spotifyRefreshToken") ? "Signed in. The token is in your keychain." : "Opens Spotify in your browser."}>
+                  {has("spotifyRefreshToken") ? (
+                    <Button onClick={() => api.setSecret("spotifyRefreshToken", "")}>Sign Out</Button>
+                  ) : (
+                    <Button
+                      onClick={() =>
+                        api.connectSpotify().then(
+                          () => toast("success", "Connected to Spotify", { detail: "Playlist links import through your account, private ones too." }),
+                          (e) => toast("error", "Not connected", { detail: String(e) }),
+                        )
+                      }
+                    >
+                      Sign In with Spotify…
+                    </Button>
+                  )}
                 </PrefRow>
-                <Secret name="spotifyClientSecret" title="Client secret" has={has("spotifyClientSecret")} />
               </PrefGroup>
-              <PrefGroup title="SoundCloud" footer="SoundCloud playlists need your own app from soundcloud.com/you/apps.">
-                <PrefRow title="Client ID">
-                  <TextField className="pref-field" value={s.soundcloudClientId} onChange={(e) => set("soundcloudClientId", e.target.value.trim())} aria-label="SoundCloud client ID" />
-                </PrefRow>
-                <Secret name="soundcloudClientSecret" title="Client secret" has={has("soundcloudClientSecret")} />
-              </PrefGroup>
+              {view.soundcloudSignIn ? (
+                <PrefGroup title="SoundCloud" footer="Public playlists work without an account. Sign in for your private ones.">
+                  <PrefRow title="Account" description={has("soundcloudRefreshToken") ? "Signed in. The token is in your keychain." : "Opens SoundCloud in your browser."}>
+                    {has("soundcloudRefreshToken") ? (
+                      <Button onClick={() => api.setSecret("soundcloudRefreshToken", "")}>Sign Out</Button>
+                    ) : (
+                      <Button
+                        onClick={() =>
+                          api.connectSoundCloud().then(
+                            () => toast("success", "Connected to SoundCloud", { detail: "Playlist links import through your account, private ones too." }),
+                            (e) => toast("error", "Not connected", { detail: String(e) }),
+                          )
+                        }
+                      >
+                        Sign In with SoundCloud…
+                      </Button>
+                    )}
+                  </PrefRow>
+                </PrefGroup>
+              ) : (
+                <PrefGroup title="SoundCloud" footer="SoundCloud playlists need your own app from soundcloud.com/you/apps.">
+                  <PrefRow title="Client ID">
+                    <TextField className="pref-field" value={s.soundcloudClientId} onChange={(e) => set("soundcloudClientId", e.target.value.trim())} aria-label="SoundCloud client ID" />
+                  </PrefRow>
+                  <Secret name="soundcloudClientSecret" title="Client secret" has={has("soundcloudClientSecret")} />
+                </PrefGroup>
+              )}
             </>
           )}
 
@@ -404,7 +460,32 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                     }}
                   />
                 </PrefRow>
-                {prov.secret && <Secret name={prov.secret} title="API key" has={has(prov.secret)} placeholder={prov.placeholder} />}
+                {prov.oneClick && prov.secret ? (
+                  <PrefRow title="Account" description={has(prov.secret) ? "Signed in. The key is in your keychain." : "Opens OpenRouter in your browser."}>
+                    <Button onClick={() => connect("openrouter")}>{has(prov.secret) ? "Sign In Again…" : "Sign In with OpenRouter…"}</Button>
+                  </PrefRow>
+                ) : prov.id === "openai" ? (
+                  <>
+                    <PrefRow title="Account" description={has("chatgptLogin") ? "Using your ChatGPT plan." : "Use your ChatGPT Plus or Pro plan, or an API key below."}>
+                      {has("chatgptLogin") ? (
+                        <>
+                          <Button onClick={() => openUrl("https://chatgpt.com/settings/usage")}>Manage Usage</Button>
+                          <Button onClick={() => api.setSecret("chatgptLogin", "")}>Sign Out</Button>
+                        </>
+                      ) : (
+                        <Button onClick={() => connect("chatgpt")}>Continue with ChatGPT…</Button>
+                      )}
+                    </PrefRow>
+                    {!has("chatgptLogin") && prov.secret && <Secret name={prov.secret} title="API key" has={has(prov.secret)} placeholder={prov.placeholder} />}
+                  </>
+                ) : (
+                  prov.secret && <Secret name={prov.secret} title="API key" has={has(prov.secret)} placeholder={prov.placeholder} />
+                )}
+                {(prov.id === "ollama" || prov.id === "lmstudio") && (
+                  <PrefRow title="On this computer">
+                    <Button onClick={() => connect("local")}>Find Running Server</Button>
+                  </PrefRow>
+                )}
                 {prov.server && (
                   <PrefRow title="Server">
                     <TextField className="pref-field" value={s.aiBaseUrl} placeholder="http://localhost:8080/v1" onChange={(e) => set("aiBaseUrl", e.target.value.trim())} aria-label="Server" />

@@ -68,6 +68,9 @@ pub async fn guess(p: &Provider, items: &[Item]) -> Result<Vec<Guess>, String> {
     if p.model.trim().is_empty() {
         return Err("Add a model name in Settings → AI".into());
     }
+    if p.kind == "chatgpt" {
+        return guess_responses(p, items).await;
+    }
     let local = p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1");
     if p.api_key.trim().is_empty() && !local {
         return Err("Add an API key in Settings → AI to use this".into());
@@ -98,6 +101,65 @@ pub async fn guess(p: &Provider, items: &[Item]) -> Result<Vec<Guess>, String> {
         out.extend(parse_reply(content)?);
     }
     Ok(out)
+}
+
+/// Signed in with ChatGPT: OpenAI's Responses API on the user's plan. It must stream and
+/// not store; a reply counts only once `response.completed` arrives.
+async fn guess_responses(p: &Provider, items: &[Item]) -> Result<Vec<Guess>, String> {
+    if p.model.trim().is_empty() {
+        return Err("Pick a model in Settings → AI".into());
+    }
+    let client = reqwest::Client::new();
+    let mut out = vec![];
+    for (chunk_no, chunk) in items.chunks(50).enumerate() {
+        let body = serde_json::json!({
+            "model": p.model.trim(),
+            "instructions": PROMPT,
+            "input": [{ "role": "user", "content": format!(
+                "Answer with JSON only, in this shape: {{\"tracks\": [{{\"index\": 0, \"artist\": \"\", \"title\": \"\", \"mix\": \"\", \"genre\": \"\"}}]}}\n\n<files>\n{}\n</files>",
+                files_json(chunk_no, chunk)
+            ) }],
+            "stream": true,
+            "store": false,
+        });
+        let res = client.post(format!("{}/responses", p.base_url.trim_end_matches('/'))).bearer_auth(p.api_key.trim()).json(&body).send().await.map_err(|e| e.to_string())?;
+        let status = res.status();
+        let text = res.text().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            return Err(chatgpt_error(v["error"]["code"].as_str().unwrap_or_default(), v["error"]["message"].as_str().unwrap_or("request failed"), status.as_u16()));
+        }
+        out.extend(parse_reply(&responses_text(&text)?)?);
+    }
+    Ok(out)
+}
+
+/// The text of a streamed Responses reply (server-sent events).
+pub fn responses_text(sse: &str) -> Result<String, String> {
+    let mut text = String::new();
+    for data in sse.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim) {
+        let Ok(ev) = serde_json::from_str::<serde_json::Value>(data) else { continue };
+        match ev["type"].as_str().unwrap_or_default() {
+            "response.output_text.delta" => text.push_str(ev["delta"].as_str().unwrap_or_default()),
+            "response.completed" => return Ok(text),
+            "response.failed" | "error" => {
+                let e = if ev["response"]["error"].is_object() { &ev["response"]["error"] } else { &ev["error"] };
+                return Err(chatgpt_error(e["code"].as_str().unwrap_or_default(), e["message"].as_str().unwrap_or("request failed"), 0));
+            }
+            _ => {}
+        }
+    }
+    Err("ChatGPT stopped before it finished. Try again.".into())
+}
+
+fn chatgpt_error(code: &str, message: &str, status: u16) -> String {
+    match code {
+        "subscription_sharing_usage_limit_exceeded" => "You've reached the limit for using your ChatGPT plan in apps. Manage usage at chatgpt.com/settings/usage.".into(),
+        "subscription_sharing_usage_unavailable" => "Your ChatGPT plan can't be used in apps right now. Manage usage at chatgpt.com/settings/usage.".into(),
+        _ if status == 401 => "ChatGPT signed you out. Sign in again in Settings → AI.".into(),
+        _ if status > 0 => format!("{status}: {message}"),
+        _ => message.to_string(),
+    }
 }
 
 /// The prompt for one batch, for models this crate doesn't call itself (Apple Intelligence).
@@ -149,4 +211,18 @@ pub async fn guess_names(api_key: &str, model: &str, items: &[Item]) -> Result<V
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod responses_tests {
+    use super::*;
+    #[test]
+    fn reads_a_streamed_reply_only_once_completed() {
+        let done = "event: x\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"tracks\\\": [\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"]}\"}\n\ndata: {\"type\":\"response.completed\"}\n";
+        assert_eq!(responses_text(done).unwrap(), "{\"tracks\": []}");
+        let cut = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n";
+        assert!(responses_text(cut).is_err());
+        let limit = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"x\"}}}\n";
+        assert!(responses_text(limit).unwrap_err().contains("chatgpt.com/settings/usage"));
+    }
 }

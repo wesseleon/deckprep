@@ -1,0 +1,13 @@
+[package]
+name = "engine-export"
+version = "0.1.0"
+edition = "2021"
+description = "Writes an Engine DJ library (Denon / Numark players) from a Pioneer stick export"
+license = "MIT"
+
+[dependencies]
+cdj-export = { path = "../cdj-export" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+flate2 = "1"
+sha1 = "0.10"
+uuid = { version = "1", features = ["v4"] }

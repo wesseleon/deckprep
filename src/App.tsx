@@ -4,10 +4,10 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, changedFields, needOf, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
+import { api, changedFields, needOf, type CuePoint, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
 import { duplicates, folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
 import { installMacMenu, type MenuActions } from "./menu";
-import { ApplyDialog, DropZone, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
+import { ApplyDialog, DropZone, hotCues, ImportDialog, Inspector, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
 import { player } from "./player";
 import { popupMenu, revealLabel } from "./contextMenu";
 import { useStatus, n, toast } from "./feedback";
@@ -140,6 +140,9 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     if (theme === "system") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
   }, [settings?.settings.theme]);
+  useEffect(() => {
+    document.documentElement.dataset.accent = settings?.settings.accent || "system";
+  }, [settings?.settings.accent]);
 
   // Liquid Glass (macOS 26+), unless turned off in Settings.
   useEffect(() => {
@@ -269,6 +272,16 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   };
   const artUrl = (id: string, url: string) => run("Loading cover", async () => replace([await api.setArtwork(id, url)]));
   const artData = (id: string, bytes: Uint8Array) => run("Loading cover", async () => replace([await api.setArtworkData(id, bytes)]));
+  const setCues = (id: string, cues: CuePoint[]) => api.setCues(id, cues).then((t) => replace([t]), (e) => toast("error", "Couldn’t save the hot cue", { detail: String(e) }));
+  const suggestCues = (id: string) =>
+    api.suggestCues(id).then(
+      (t) => {
+        replace([t]);
+        const n = t.cues.filter((c) => c.slot > 0).length;
+        toast("success", n === 1 ? "1 hot cue suggested" : `${n} hot cues suggested`, { detail: "Check them with Quick Check. Revert undoes them." });
+      },
+      (e) => toast("error", "Couldn’t suggest hot cues", { detail: String(e) }),
+    );
   const clearArt = (id: string) => api.clearArtwork(id).then((t) => replace([t]));
   const reveal = (path: string) => revealItemInDir(path).catch((e) => toast("error", "Couldn’t show the file", { detail: String(e) }));
 
@@ -280,6 +293,27 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     toast("success", `Imported “${pl.name}”`, { detail: pl.missing.length ? `${n(pl.trackIds.length, "track")} matched, ${pl.missing.length} not on this stick.` : `All ${n(pl.trackIds.length, "track")} matched.` });
     return pl;
   };
+  // Hot cues from the keyboard, as on the players: 1–8 jumps to A–H of the loaded track, Shift sets it at the playhead.
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+      const m = e.code.match(/^Digit([1-8])$/);
+      const id = player.loadedId();
+      const t = id && libraryRef.current?.tracks.find((x) => x.id === id);
+      if (!m || !t) return;
+      e.preventDefault();
+      const slot = Number(m[1]);
+      if (e.shiftKey) {
+        const next = hotCues.set(t, slot);
+        if (next) setCues(t.id, next);
+      } else hotCues.jump(t, slot);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   /** The right-click menu of a track: for the selection when the track is in it, else for that track alone. */
   const trackMenu = (t: TrackItem) => {
     if (!library) return;
@@ -336,7 +370,16 @@ export default function App({ platform = "linux" }: { platform?: string }) {
         toast("success", "You’re up to date", { detail: `Deckprep ${settings?.version ?? ""} is the latest version.` });
       }
     } catch (e) {
-      if (!quiet) toast("error", "Couldn’t check for updates", { detail: String(e) });
+      if (quiet) return;
+      const msg = String(e);
+      // No release published yet: nothing newer exists, so this isn't a failure.
+      if (/valid release JSON|404|Not Found/i.test(msg)) {
+        toast("success", "You’re up to date", { detail: `No newer version of Deckprep is published yet.` });
+      } else if (/network|connect|dns|timed? ?out|offline/i.test(msg)) {
+        toast("error", "Couldn’t check for updates", { detail: "Deckprep couldn’t reach GitHub. Check your connection and try again." });
+      } else {
+        toast("error", "Couldn’t check for updates", { detail: msg });
+      }
     }
   }, [settings?.version]);
   useEffect(() => {
@@ -579,6 +622,8 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                 onArtUrl={artUrl}
                 onClearArt={clearArt}
                 onReveal={reveal}
+                onCues={setCues}
+                onSuggestCues={suggestCues}
               />
               </div>
             </div>

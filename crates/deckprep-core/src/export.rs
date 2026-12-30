@@ -40,6 +40,8 @@ pub struct Options {
     /// Move a stale exportLibrary.db (OneLibrary) into the backup, so players
     /// read the export.pdb this app wrote rather than an out-of-date copy.
     pub retire_one_library: bool,
+    /// Also write an Engine DJ library, for Denon and Numark players.
+    pub engine_library: bool,
     pub analysis: analyze::Options,
     /// One output format for every file.
     pub convert: convert::Options,
@@ -116,6 +118,7 @@ impl Default for Options {
             key_notation: Notation::Camelot,
             folder_playlists: true,
             retire_one_library: true,
+            engine_library: false,
             analysis: analyze::Options::default(),
             convert: convert::Options::default(),
             rename: false,
@@ -134,6 +137,8 @@ pub struct Report {
     pub copied: usize,
     pub converted: usize,
     pub playlists: usize,
+    /// Tracks in the Engine DJ library, when one was written.
+    pub engine_tracks: Option<usize>,
     pub errors: Vec<(String, String)>,
     pub backup: Option<String>,
     pub destination: String,
@@ -336,7 +341,7 @@ fn prepare(
         (Some(a), Some(b)) => (a - b).abs() > 0.005,
         _ => false,
     };
-    let keep_existing = t.status == Status::Ready && !bpm_edited && in_place && target.is_none();
+    let keep_existing = t.status == Status::Ready && !bpm_edited && in_place && target.is_none() && t.cues == t.current_cues;
     if keep_existing {
         let o = old.unwrap();
         return Ok(Prepared {
@@ -378,7 +383,8 @@ fn prepare(
         (anlz::grid(bpm, a.grid_start, duration), waves, duration, bpm)
     };
     let samples = if pdb::file_type(&sp) == 1 { std::fs::read(&dst).ok().and_then(|d| anlz::mp3_samples(&d)).unwrap_or(0) } else { 0 };
-    let files = anlz::build(&sp, &base, &beats, &[], waves.as_ref(), samples);
+    let cues: Vec<anlz::Cue> = t.cues.iter().map(|c| c.to_anlz()).collect();
+    let files = anlz::build(&sp, &base, &beats, &cues, waves.as_ref(), samples);
     let dir = anlz::dir_for(&sp);
     let abs = dst_root.join(dir.trim_start_matches('/'));
     std::fs::create_dir_all(&abs).map_err(|e| e.to_string())?;
@@ -669,9 +675,18 @@ pub fn export(
     let tmp = rb.join("export.pdb.deckprep-tmp");
     std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, rb.join("export.pdb")).map_err(|e| e.to_string())?;
+    let mut errors = errors.into_inner().unwrap();
+    let mut engine_tracks = None;
+    if opts.engine_library {
+        progress(Progress { stage: "engine".into(), done: 0, total: 1, current: String::new() });
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        match engine_export::write(&dst_root, &export, now) {
+            Ok(r) => engine_tracks = Some(r.tracks),
+            Err(e) => errors.push(("Engine DJ library".into(), e)),
+        }
+    }
     progress(Progress { stage: "done".into(), done: 1, total: 1, current: String::new() });
 
-    let errors = errors.into_inner().unwrap();
     Ok(Report {
         tracks: export.tracks.len(),
         analysed: prepared.values().filter(|p| p.analysed_now).count(),
@@ -679,6 +694,7 @@ pub fn export(
         copied: prepared.values().filter(|p| p.copied).count(),
         converted: prepared.values().filter(|p| p.converted).count(),
         playlists: export.nodes.iter().filter(|n| !n.is_folder).count(),
+        engine_tracks,
         errors,
         backup: backup_dir.map(|d| d.to_string_lossy().to_string()),
         destination: dst_root.to_string_lossy().to_string(),

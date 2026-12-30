@@ -95,6 +95,9 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
                 convert_to: None,
                 skip: false,
                 error: None,
+                current_cues: vec![],
+                cues: vec![],
+                analyze_path: String::new(),
             };
             let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
             match crate::tags::sniff(file) {
@@ -131,6 +134,15 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
                 let analysis_ok = !t.analyze_path.is_empty() && root.join(t.analyze_path.trim_start_matches('/')).is_file();
                 let same_size = t.file_size as u64 == item.info.size.min(u32::MAX as u64);
                 item.status = if analysis_ok && same_size { Status::Ready } else { Status::Outdated };
+                if analysis_ok {
+                    item.analyze_path = t.analyze_path.clone();
+                    // The cues rekordbox (or an earlier apply) put on the stick, so they show and are kept.
+                    let dat_path = root.join(t.analyze_path.trim_start_matches('/'));
+                    let dat = std::fs::read(&dat_path).ok();
+                    let ext = std::fs::read(dat_path.with_extension("EXT")).ok();
+                    item.current_cues = cdj_export::anlz::read_cues(dat.as_deref(), ext.as_deref()).iter().map(crate::model::CuePoint::from_anlz).collect();
+                    item.cues = item.current_cues.clone();
+                }
                 // What the stick knows and the file doesn't: its BPM, key, genre.
                 let stick_bpm = (t.bpm_x100 > 0).then(|| t.bpm_x100 as f64 / 100.0);
                 match (item.current.bpm, stick_bpm) {

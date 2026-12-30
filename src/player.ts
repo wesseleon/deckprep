@@ -9,9 +9,12 @@ export interface PlayerState {
   time: number;
   duration: number;
   error: string | null;
+  /** While a quick check runs: which spot of how many. */
+  checking?: { at: number; of: number } | null;
 }
 
 const audio = new Audio();
+const quick = { cancel: () => {} };
 audio.preload = "auto";
 let state: PlayerState = { track: null, playing: false, time: 0, duration: 0, error: null };
 const subs = new Set<() => void>();
@@ -91,7 +94,57 @@ export const player = {
     const t = neighbour(d);
     if (t) player.play(t);
   },
+  /** The id of the loaded track, if any. */
+  loadedId: () => state.track?.id ?? null,
+  /** The playhead in seconds, if this track is the one loaded. */
+  positionOf(id: string): number | null {
+    return state.track?.id === id ? audio.currentTime : null;
+  },
+  /** Plays the track from a point, loading it first when another one is loaded. */
+  playFrom(t: TrackItem, s: number) {
+    if (state.track?.id === t.id) {
+      player.seek(s);
+      if (audio.paused) audio.play().catch(() => {});
+      return;
+    }
+    player.play(t);
+    audio.addEventListener("loadedmetadata", () => player.seek(s), { once: true });
+  },
+  /**
+   * Quick check: plays `seconds` from each point in turn (the hot cues, or spots through
+   * the track), to hear a track's sections without listening all the way through.
+   * Stops at the end, or as soon as something else is played or the playhead is moved.
+   */
+  quickCheck(t: TrackItem, points: number[], seconds = 6) {
+    quick.cancel();
+    const list = points.length ? [...points].sort((a, b) => a - b) : [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => f * (t.info.duration || 0));
+    let i = 0;
+    let timer = 0;
+    let expected = -1;
+    const next = () => {
+      if (i >= list.length || state.track?.id !== t.id) return quick.cancel();
+      expected = list[i++];
+      set({ checking: { at: i, of: list.length } });
+      player.playFrom(t, expected);
+      timer = window.setTimeout(next, seconds * 1000);
+    };
+    // Moving the playhead by hand ends the check.
+    const watch = window.setInterval(() => {
+      if (expected < 0 || state.track?.id !== t.id) return;
+      const ahead = audio.currentTime - expected;
+      if (ahead < -1 || ahead > seconds + 2) quick.cancel();
+    }, 500);
+    quick.cancel = () => {
+      window.clearTimeout(timer);
+      window.clearInterval(watch);
+      quick.cancel = () => {};
+      if (state.checking) set({ checking: null });
+    };
+    next();
+  },
+  stopQuickCheck: () => quick.cancel(),
   stop() {
+    quick.cancel();
     audio.pause();
     audio.removeAttribute("src");
     set({ track: null, playing: false, time: 0, duration: 0 });

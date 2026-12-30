@@ -5,7 +5,9 @@
 pub mod ai;
 pub mod analyze;
 pub mod artwork;
+pub mod connect;
 pub mod convert;
+pub mod cues;
 pub mod export;
 pub mod keys;
 pub mod matching;

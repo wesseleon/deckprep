@@ -62,7 +62,9 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
         w.toolbar = empty
         w.toolbarStyle = .unified
         w.titleVisibility = .hidden
-        NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in self?.placeDivider(); self?.reportHeight() }
+        NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in
+            self?.placeDivider(); self?.reportHeight()
+        }
     }
 
     /// System Settings → Appearance → Sidebar icon size: 1 small, 2 medium, 3 large. Finder's sidebar follows it.
@@ -99,7 +101,10 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
             // the system gives them room and truncates them.
             window?.titleVisibility = visible ? .visible : .hidden
         }
-        DispatchQueue.main.async { [weak self] in self?.reportHeight() }
+        // The toolbar lays itself out after this call; measure the spacer again once it has
+        // (right after a switch to the library toolbar the old position is still there).
+        DispatchQueue.main.async { [weak self] in self?.reportHeight(); self?.placeDivider() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.placeDivider() }
         if let sw = v["sidebarWidth"] as? NSNumber, CGFloat(truncating: sw) != sidebarWidth {
             sidebarWidth = CGFloat(truncating: sw)
         }
@@ -140,21 +145,43 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
         send("toolbar", ["id": g.selectedIndex == 0 ? "back" : "forward"])
     }
 
-    /// Search starts as a button, as in Finder, and opens into the field when clicked.
+    /// Search starts as a button, as in Finder, and opens into the field when clicked:
+    /// the field starts at the button's width and grows, and shrinks back before closing.
+    private static let searchOpen: CGFloat = 200, searchShut: CGFloat = 34
+
+    private func animateSearch(to width: CGFloat, done: (() -> Void)? = nil) {
+        guard let s = searchItem else { done?(); return }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = reduce ? 0 : 0.28
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            ctx.allowsImplicitAnimation = true
+            s.preferredWidthForSearchField = width
+            s.searchField.alphaValue = width > Self.searchShut ? 1 : 0.4
+            s.searchField.window?.contentView?.superview?.layoutSubtreeIfNeeded()
+        }, completionHandler: done)
+    }
+
     @objc private func openSearch() {
         guard let t = toolbar, let i = t.items.firstIndex(where: { $0.itemIdentifier == .searchButton }) else { return }
         t.removeItem(at: i)
         t.insertItem(withItemIdentifier: .search, at: i)
+        searchItem?.preferredWidthForSearchField = Self.searchShut
+        searchItem?.searchField.alphaValue = 0.4
         DispatchQueue.main.async { [weak self] in
+            self?.animateSearch(to: Self.searchOpen)
             self?.searchItem?.beginSearchInteraction()
             if let f = self?.searchItem?.searchField { f.window?.makeFirstResponder(f) }
         }
     }
 
     private func closeSearch() {
-        guard let t = toolbar, let i = t.items.firstIndex(where: { $0.itemIdentifier == .search }) else { return }
-        t.removeItem(at: i)
-        t.insertItem(withItemIdentifier: .searchButton, at: i)
+        guard toolbar?.items.contains(where: { $0.itemIdentifier == .search }) == true else { return }
+        animateSearch(to: Self.searchShut) { [weak self] in
+            guard let t = self?.toolbar, let i = t.items.firstIndex(where: { $0.itemIdentifier == .search }) else { return }
+            t.removeItem(at: i)
+            t.insertItem(withItemIdentifier: .searchButton, at: i)
+        }
     }
 
     func controlTextDidEndEditing(_ n: Notification) {
@@ -236,7 +263,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
             let s = NSSearchToolbarItem(itemIdentifier: id)
             s.searchField.placeholderString = "Search tracks"
             s.searchField.delegate = self
-            s.preferredWidthForSearchField = 200
+            s.preferredWidthForSearchField = Self.searchOpen
             searchItem = s
             return s
         case .settings:

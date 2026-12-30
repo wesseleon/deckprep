@@ -10,6 +10,7 @@ final class SettingsModel: ObservableObject {
     @Published var secrets: Set<String> = []
     @Published var version = ""
     @Published var glassSupported = false
+    @Published var soundcloudSignIn = false
     @Published var cacheSize: Int64 = -1
 
     func load(_ v: [String: Any]) {
@@ -17,6 +18,7 @@ final class SettingsModel: ObservableObject {
         if let sec = v["secrets"] as? [String] { secrets = Set(sec) }
         if let ver = v["version"] as? String { version = ver }
         if let g = v["glassSupported"] as? Bool { glassSupported = g }
+        if let g = v["soundcloudSignIn"] as? Bool { soundcloudSignIn = g }
         if let c = v["cacheSize"] as? NSNumber { cacheSize = c.int64Value }
     }
 
@@ -91,11 +93,39 @@ func hint(_ text: String) -> some View {
 }
 
 private func pane<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-    Form { content() }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .frame(width: 600)
-        .fixedSize(horizontal: false, vertical: true)
+    CappedPane(content: content())
+}
+
+/// A pane as tall as its content up to a calm height; longer panes scroll.
+/// The content is measured once more, hidden, at its full height.
+private struct CappedPane<C: View>: View {
+    let content: C
+    static var cap: CGFloat { 520 }
+    @StateObject private var h = PaneHeight()
+    private func form(_ c: C) -> some View {
+        Form { c }.formStyle(.grouped).scrollContentBackground(.hidden).frame(width: 600)
+    }
+    var body: some View {
+        form(content)
+            .frame(height: h.value.map { min($0, Self.cap) } ?? Self.cap)
+            .background(
+                form(content)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(GeometryReader { g in Color.clear.preference(key: PaneHeightKey.self, value: g.size.height) })
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true),
+                alignment: .top
+            )
+            .onPreferenceChange(PaneHeightKey.self) { v in if v > 0, v != h.value { h.value = v } }
+    }
+}
+
+final class PaneHeight: ObservableObject { @Published var value: CGFloat? }
+
+private struct PaneHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// A naming pattern with a menu of fields and a live example.
@@ -168,6 +198,10 @@ private struct SavingSection: View {
                 Text("Set rekordbox’s newer library aside")
                 hint("Newer players read exportLibrary.db first. Moving it into the backup makes them read this app’s library.")
             }
+            Toggle(isOn: m.bool("engineLibrary")) {
+                Text("Also for Denon and Numark players")
+                hint("Writes an Engine DJ library next to rekordbox’s, for players such as the SC6000 and Prime 4. Made for Engine DJ 4; Denon doesn’t support libraries from other apps.")
+            }
         }
     }
 }
@@ -218,6 +252,7 @@ private struct AppearanceSection: View {
                 Text("Light").tag("light")
                 Text("Dark").tag("dark")
             }
+            LabeledContent("Accent color") { AccentDots(selection: m.str("accent")) }
         }
     }
 }
@@ -336,15 +371,20 @@ struct MusicService {
     var idKey: String? = nil, secret: String? = nil
     var signup: String? = nil, steps: String = ""
     var available = true
+    /// Signs in in the browser instead (the keychain name of what it saves).
+    var signIn: String? = nil
+    /// The native action that starts that sign-in.
+    var signInAction: String? = nil
 }
 
 let musicServices: [MusicService] = [
-    .init(id: "spotify", name: "Spotify", detail: "Public playlists of up to 100 tracks work without an account.", idKey: "spotifyClientId", secret: "spotifyClientSecret",
-          signup: "https://developer.spotify.com/dashboard", steps: "Create an app in the Spotify developer dashboard. Any name and website will do. Copy its Client ID and Client secret here."),
+    .init(id: "spotify", name: "Spotify", detail: "Sign in for long and private playlists. Public ones up to 100 tracks work without.", signIn: "spotifyRefreshToken", signInAction: "connectSpotify"),
     .init(id: "deezer", name: "Deezer", detail: "Playlists, albums and matching. No account needed."),
     .init(id: "applemusic", name: "Apple Music", detail: "Matching and covers. No account needed."),
     .init(id: "soundcloud", name: "SoundCloud", detail: "Playlists need your own SoundCloud app.", idKey: "soundcloudClientId", secret: "soundcloudClientSecret",
           signup: "https://soundcloud.com/you/apps", steps: "Register an app on SoundCloud, then copy its Client ID and Client secret here."),
+    .init(id: "soundcloud", name: "SoundCloud", detail: "Public playlists work without an account. Sign in for your private ones.",
+          signIn: "soundcloudRefreshToken", signInAction: "connectSoundCloud"),
     .init(id: "tidal", name: "TIDAL", detail: "Not supported yet.", available: false),
     .init(id: "qobuz", name: "Qobuz", detail: "Not supported yet.", available: false),
 ]
@@ -366,10 +406,17 @@ struct ServiceRow: View {
             BrandTile(id: service.id).opacity(service.available ? 1 : 0.45)
             VStack(alignment: .leading, spacing: 2) {
                 Text(service.name)
-                Text(connected ? "Connected with your app." : service.detail).font(.callout).foregroundStyle(.secondary)
+                Text(service.signIn.map { m.has($0) } == true ? "Signed in. Your playlists import through your account." : connected ? "Connected with your app." : service.detail).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            if service.idKey != nil {
+            if let token = service.signIn {
+                if m.has(token) {
+                    Label("Connected", systemImage: "checkmark.circle.fill").labelStyle(.iconOnly).foregroundStyle(.green).help("Signed in")
+                    Button("Sign Out") { send("secret", ["name": token, "value": ""]) }
+                } else {
+                    Button("Sign In…") { send("action", ["id": service.signInAction ?? "connectSpotify"]) }
+                }
+            } else if service.idKey != nil {
                 if connected {
                     Label("Connected", systemImage: "checkmark.circle.fill").labelStyle(.iconOnly).foregroundStyle(.green).help("Connected")
                     Button("Edit…") { connecting.service = service }
@@ -439,7 +486,10 @@ struct ServicesPane: View {
     var body: some View {
         pane {
             Section {
-                ForEach(musicServices, id: \.id) { ServiceRow(service: $0, m: m, connecting: connecting) }
+                // SoundCloud: the sign-in when this build has Deckprep's helper, else your own app.
+                ForEach(musicServices.filter { $0.id != "soundcloud" || ($0.signIn != nil) == m.soundcloudSignIn }, id: \.name) {
+                    ServiceRow(service: $0, m: m, connecting: connecting)
+                }
             } header: { Text("Music services") } footer: {
                 hint("Import a playlist with File → Import Playlist and a link from any connected service.")
             }
@@ -466,8 +516,9 @@ struct AIProvider {
 let aiProviders: [AIProvider] = [
     .init(id: "apple", name: "Apple Intelligence", secret: nil, model: "", url: "", note: "Runs on this Mac with Apple’s on-device model. No key, and nothing leaves your computer."),
     .init(id: "claude", name: "Claude", secret: "anthropicApiKey", model: "claude-opus-5-6", url: "", note: "Key from platform.claude.com. Claude Opus 5.6 needs 30-day data retention; use claude-opus-5-5 under zero data retention."),
-    .init(id: "openai", name: "ChatGPT", secret: "openaiApiKey", model: "gpt-5", url: "https://api.openai.com/v1", note: "Key from platform.openai.com."),
+    .init(id: "openai", name: "ChatGPT", secret: "openaiApiKey", model: "gpt-5", url: "https://api.openai.com/v1", note: "Continue with ChatGPT to use your Plus or Pro plan, or use a key from platform.openai.com."),
     .init(id: "gemini", name: "Gemini", secret: "geminiApiKey", model: "gemini-2.5-flash", url: "https://generativelanguage.googleapis.com/v1beta/openai", note: "Key from aistudio.google.com."),
+    .init(id: "openrouter", name: "OpenRouter", secret: "openrouterApiKey", model: "openrouter/auto", url: "https://openrouter.ai/api/v1", note: "One account for Claude, ChatGPT, Gemini, Mistral and more. Sign in and the key is saved for you."),
     .init(id: "mistral", name: "Mistral", secret: "mistralApiKey", model: "mistral-medium-latest", url: "https://api.mistral.ai/v1", note: "Key from console.mistral.ai, the same one Mistral Vibe uses."),
     .init(id: "ollama", name: "Ollama (on this Mac)", secret: nil, model: "llama3.2", url: "http://localhost:11434/v1", note: "Runs on this Mac. Nothing leaves your computer."),
     .init(id: "lmstudio", name: "LM Studio (on this Mac)", secret: nil, model: "", url: "http://localhost:1234/v1", note: "Start the server in LM Studio’s Developer tab. Nothing leaves your computer."),
@@ -533,8 +584,40 @@ struct AIPane: View {
                     }
                 }
                 }
-                if let secret = p.secret {
+                if id == "openrouter" {
+                    let signedIn = m.secrets.contains("openrouterApiKey")
+                    LabeledContent {
+                        Button(signedIn ? "Sign In Again…" : "Sign In with OpenRouter…") { send("action", ["id": "connectOpenRouter"]) }
+                    } label: {
+                        Text("Account")
+                        hint(signedIn ? "Signed in. The key is in your keychain." : "Opens OpenRouter in your browser.")
+                    }
+                } else if id == "openai" {
+                    // OpenAI's sign-in for open-source apps: Fix Names runs on the ChatGPT plan.
+                    let signedIn = m.secrets.contains("chatgptLogin")
+                    LabeledContent {
+                        HStack {
+                            if signedIn {
+                                Link("Manage Usage", destination: URL(string: "https://chatgpt.com/settings/usage")!)
+                                Button("Sign Out") { send("secret", ["name": "chatgptLogin", "value": ""]) }
+                            } else {
+                                Button("Continue with ChatGPT…") { send("action", ["id": "connectChatGpt"]) }
+                            }
+                        }
+                    } label: {
+                        Text("Account")
+                        hint(signedIn ? "Using your ChatGPT plan." : "Use your ChatGPT Plus or Pro plan, or an API key below.")
+                    }
+                    if !signedIn, let secret = p.secret {
+                        Secret(name: secret, title: "API key", model: m)
+                    }
+                } else if let secret = p.secret {
                     Secret(name: secret, title: "API key", model: m)
+                }
+                if id == "ollama" || id == "lmstudio" {
+                    LabeledContent("On this Mac") {
+                        Button("Find Running Server") { send("action", ["id": "findLocalAi"]) }
+                    }
                 }
                 if id == "custom" || id == "ollama" || id == "lmstudio" || id == "omlx" {
                     TextField("Server", text: m.str("aiBaseUrl"), prompt: Text("http://localhost:8080/v1"))
@@ -677,7 +760,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         let t = PaneTabs()
         t.tabStyle = .toolbar
         for p in Self.panes {
-            let host = NSHostingController(rootView: view(for: p.id))
+            let host = NSHostingController(rootView: AnyView(AccentTinted(content: view(for: p.id))))
             host.title = p.label
             host.sizingOptions = [.preferredContentSize]
             let item = NSTabViewItem(viewController: host)
@@ -737,4 +820,46 @@ public func probePane(_ id: String) -> NSSize {
     let w = NSWindow(contentViewController: host)
     w.layoutIfNeeded()
     return host.view.fittingSize
+}
+
+/// The accent colours, in System Settings' order, then Deckprep's own lime.
+private let accents: [(String, String, Color)] = [
+    ("blue", "Blue", Color(nsColor: .systemBlue)), ("purple", "Purple", Color(nsColor: .systemPurple)),
+    ("pink", "Pink", Color(nsColor: .systemPink)), ("red", "Red", Color(nsColor: .systemRed)),
+    ("orange", "Orange", Color(nsColor: .systemOrange)), ("yellow", "Yellow", Color(nsColor: .systemYellow)),
+    ("green", "Green", Color(nsColor: .systemGreen)), ("graphite", "Graphite", Color(nsColor: .systemGray)),
+    ("deckprep", "Deckprep", AppAccent.brand),
+]
+
+/// A row of colour dots like System Settings → Appearance: the first, multicoloured, follows
+/// the Mac; the chosen dot gets a ring and its name below.
+private struct AccentDots: View {
+    @Binding var selection: String
+    private static let dot: CGFloat = 20
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            option("system", "System", AnyShapeStyle(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .pink, .red], center: .center)))
+            ForEach(accents, id: \.0) { id, name, colour in option(id, name, AnyShapeStyle(colour)) }
+        }
+    }
+    private func option(_ id: String, _ name: String, _ fill: AnyShapeStyle) -> some View {
+        let on = selection == id || (id == "system" && selection.isEmpty)
+        return Button { selection = id } label: {
+            VStack(spacing: 4) {
+                Circle()
+                    .fill(fill)
+                    .overlay(Circle().strokeBorder(.black.opacity(0.12), lineWidth: 0.5))
+                    .frame(width: Self.dot, height: Self.dot)
+                    .padding(3)
+                    .overlay(Circle().strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
+                Text(name).font(.caption).foregroundStyle(.secondary).fixedSize().opacity(on ? 1 : 0)
+                    .frame(width: Self.dot + 6)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
 }

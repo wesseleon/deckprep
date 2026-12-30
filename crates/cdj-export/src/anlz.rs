@@ -154,6 +154,63 @@ pub fn read_beats(dat: &[u8]) -> Vec<Beat> {
         .collect()
 }
 
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    b.get(at..at + 4).map(|x| u32::from_be_bytes([x[0], x[1], x[2], x[3]]))
+}
+
+/// The cues in rekordbox's (or our) analysis files: hot and memory cues, with
+/// colours and comments from the EXT file's PCO2 lists when it has them, else
+/// from the DAT file's PCOB lists.
+pub fn read_cues(dat: Option<&[u8]>, ext: Option<&[u8]>) -> Vec<Cue> {
+    let entries = |file: &[u8], want: &[u8; 4], entry: &[u8; 4]| -> Vec<Vec<u8>> {
+        let mut out = vec![];
+        for (cc, t) in tags(file) {
+            if &cc != want {
+                continue;
+            }
+            let Some(len_header) = u32_at(&t, 4) else { continue };
+            let mut at = len_header as usize;
+            while at + 12 <= t.len() && &t[at..at + 4] == entry {
+                let len = u32_at(&t, at + 8).unwrap_or(0) as usize;
+                if len < 12 || at + len > t.len() {
+                    break;
+                }
+                out.push(t[at..at + len].to_vec());
+                at += len;
+            }
+        }
+        out
+    };
+    let loop_end = |v: Option<u32>, kind: u8| v.filter(|&e| kind == 2 && e != 0xFFFF_FFFF);
+    if let Some(ext) = ext {
+        let list = entries(ext, b"PCO2", b"PCP2");
+        if !list.is_empty() {
+            return list
+                .iter()
+                .filter_map(|e| {
+                    let kind = *e.get(16)?;
+                    let comment_len = u32_at(e, 40).unwrap_or(0) as usize;
+                    let comment = e.get(44..44 + comment_len).map(utf16be_decode).unwrap_or_default();
+                    Some(Cue { hot: u32_at(e, 12)?, ms: u32_at(e, 20)?, loop_end_ms: loop_end(u32_at(e, 24), kind), comment, color: *e.get(28).unwrap_or(&0) })
+                })
+                .collect();
+        }
+    }
+    let Some(dat) = dat else { return vec![] };
+    entries(dat, b"PCOB", b"PCPT")
+        .iter()
+        .filter_map(|e| {
+            let kind = *e.get(28)?;
+            Some(Cue { hot: u32_at(e, 12)?, ms: u32_at(e, 32)?, loop_end_ms: loop_end(u32_at(e, 36), kind), comment: String::new(), color: 0 })
+        })
+        .collect()
+}
+
+fn utf16be_decode(b: &[u8]) -> String {
+    let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+    String::from_utf16_lossy(&units)
+}
+
 /// PCOB: the basic cue list, hot cues (`hot = true`) or memory cues.
 pub fn pcob(cues: &[&Cue], hot: bool) -> Vec<u8> {
     let mut h = vec![];
@@ -191,6 +248,18 @@ pub fn pcob(cues: &[&Cue], hot: bool) -> Vec<u8> {
     tag(b"PCOB", &h, &body)
 }
 
+/// The colours of hot cues A–H, the same in the app, the Pioneer files and Engine DJ.
+pub const HOT_CUE_COLOURS: [(u8, u8, u8); 8] = [
+    (0xEA, 0x2C, 0x2C),
+    (0xF8, 0x82, 0x1A),
+    (0xF1, 0xE3, 0x15),
+    (0x30, 0xD2, 0x5A),
+    (0x1F, 0xA3, 0xF5),
+    (0x5A, 0x4F, 0xF5),
+    (0xC1, 0x47, 0xEB),
+    (0xF5, 0x4F, 0xA6),
+];
+
 /// PCO2: the extended cue list (colors, comments) that nexus-era players read.
 pub fn pco2(cues: &[&Cue], hot: bool) -> Vec<u8> {
     let mut h = vec![];
@@ -211,8 +280,9 @@ pub fn pco2(cues: &[&Cue], hot: bool) -> Vec<u8> {
         e.extend([0u8; 3]);
         e.extend(be32(c.ms));
         e.extend(be32(c.loop_end_ms.unwrap_or(0xFFFF_FFFF)));
-        // Only the palette index is known; RGB 0 lets the player use its own.
-        let (code, r, g, b) = (c.color, 0u8, 0u8, 0u8);
+        // Hot cues carry their pad colour as RGB, which the players show.
+        let (r, g, b) = if c.hot > 0 { HOT_CUE_COLOURS[((c.hot - 1) % 8) as usize] } else { (0, 0, 0) };
+        let code = c.color;
         e.push(code);
         e.extend([0u8; 7]);
         e.extend(0u16.to_be_bytes()); // loop numerator
@@ -635,3 +705,25 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod cue_tests {
+    use super::*;
+
+    #[test]
+    fn cues_survive_a_round_trip() {
+        let cues = vec![
+            Cue { hot: 1, ms: 1_000, loop_end_ms: None, comment: "Drop".into(), color: 9 },
+            Cue { hot: 3, ms: 64_250, loop_end_ms: Some(68_250), comment: String::new(), color: 0 },
+            Cue { hot: 0, ms: 500, loop_end_ms: None, comment: String::new(), color: 0 },
+        ];
+        let files = build("/Music/a.mp3", &Base::default(), &[], &cues, None, 0);
+        let mut back = read_cues(Some(&files.dat), Some(&files.ext));
+        back.sort_by_key(|c| (c.hot == 0, c.hot));
+        assert_eq!(back, cues);
+        // Without the EXT file the DAT's lists still give positions and slots.
+        let dat_only = read_cues(Some(&files.dat), None);
+        assert_eq!(dat_only.len(), 3);
+        assert!(dat_only.iter().any(|c| c.hot == 3 && c.ms == 64_250 && c.loop_end_ms == Some(68_250)));
+    }
+}

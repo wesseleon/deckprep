@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { formatDuration, keyLabel, needOf, type Settings, type Tags, type TrackItem } from "../../api";
 import { groupOf, hasProblem, type GroupBy } from "../../filters";
 import { player, usePlayer } from "../../player";
@@ -261,7 +261,13 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
                   {t.proposed.bpm ? t.proposed.bpm.toFixed(t.proposed.bpm % 1 ? 2 : 0) : ""}
                 </Cell>
                 <Cell t={t} field="key">
-                  {t.proposed.key ? keyLabel(t.proposed.key, notation) : ""}
+                  {t.proposed.key ? (
+                    <span className="key-chip" style={keyChipStyle(t.proposed.key)}>
+                      {keyLabel(t.proposed.key, notation)}
+                    </span>
+                  ) : (
+                    ""
+                  )}
                 </Cell>
                 <span className="cell cell--number">{formatDuration(t.info.duration)}</span>
                 <span className={t.convertTo || t.fixExtension ? "cell cell--format cell--changed" : "cell cell--format"} title={t.convertTo ? `Becomes ${t.convertTo}` : t.fixExtension ? `Really ${t.fixExtension.toUpperCase()}: renamed on apply` : undefined}>
@@ -275,4 +281,10 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
       </div>
     </div>
   );
+}
+
+/** The key's Camelot number picks its colour, so keys that mix well look alike. */
+function keyChipStyle(camelot: string): CSSProperties {
+  const n = parseInt(camelot, 10);
+  return n >= 1 && n <= 12 ? ({ "--key-chip": `var(--key-${n})` } as CSSProperties) : {};
 }

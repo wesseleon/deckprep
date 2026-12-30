@@ -1,7 +1,7 @@
 // The icon view (covers), as in Finder, and the player and path bars.
 // The list view is TrackTable.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { formatDuration, keyLabel, type Settings, type TrackItem } from "../../api";
+import { formatDuration, formatCue, hotCueStyle, HOT_CUE_LETTERS, keyLabel, type CuePoint, type Settings, type TrackItem } from "../../api";
 import { grouped, type GroupBy } from "../../filters";
 import { player, usePlayer, usePlayerTime } from "../../player";
 import { Icon } from "../atoms";
@@ -101,7 +101,7 @@ function sortByTitle(ts: TrackItem[]) {
 
 /** Now playing, at the foot of the window. */
 /** The position line under the song, as in Music: thin, thicker with a knob on hover. Dragging follows the pointer and seeks once on release. */
-function Scrubber({ duration }: { duration: number }) {
+function Scrubber({ duration, cues = [] }: { duration: number; cues?: CuePoint[] }) {
   const time = usePlayerTime();
   const [drag, setDrag] = useState<number | null>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -153,6 +153,25 @@ function Scrubber({ duration }: { duration: number }) {
       >
         <span className="scrubber__fill" />
         <span className="scrubber__knob" />
+        {duration > 0 &&
+          cues
+            .filter((c) => c.slot > 0 && c.ms / 1000 <= duration)
+            .map((c) => {
+              const letter = HOT_CUE_LETTERS[c.slot - 1];
+              const label = `Hot cue ${letter} at ${formatCue(c.ms)}${c.comment ? ` · ${c.comment}` : ""}`;
+              return (
+                <button
+                  key={c.slot}
+                  type="button"
+                  className="scrubber__cue"
+                  style={{ ...hotCueStyle(c.slot), left: `${(c.ms / 1000 / duration) * 100}%` }}
+                  aria-label={label}
+                  title={label}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => player.seek(c.ms / 1000)}
+                />
+              );
+            })}
       </div>
       <span className="scrubber__time">-{formatDuration(Math.max(0, duration - shown)) || "0:00"}</span>
     </div>
@@ -164,7 +183,8 @@ export function PlayerBar({ queue }: { queue: TrackItem[] }) {
   const pl = usePlayer();
   useEffect(() => player.setQueue(queue), [queue]);
   if (!pl.track) return null;
-  const t = pl.track;
+  // The list's copy, so cues set while it plays show at once.
+  const t = queue.find((q) => q.id === pl.track!.id) ?? pl.track;
   return (
     <div className="player" role="region" aria-label="Now playing">
       <div className="player__transport">
@@ -184,9 +204,9 @@ export function PlayerBar({ queue }: { queue: TrackItem[] }) {
           <span className="player__title">{t.proposed.title || t.fileName}</span>
           <span className="player__artist">{pl.error ?? t.proposed.artist}</span>
         </div>
-        <Scrubber duration={pl.duration} />
+        <Scrubber duration={pl.duration} cues={t.cues} />
       </div>
-      <button type="button" className="player__button" onClick={() => player.stop()} aria-label="Stop playing" title="Stop playing">
+      <button type="button" className="player__button player__close" onClick={() => player.stop()} aria-label="Stop playing" title="Stop playing">
         <Icon name="close" small />
       </button>
     </div>

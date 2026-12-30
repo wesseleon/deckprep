@@ -2,10 +2,20 @@
 // commands in the window, so they get no menu bar.
 import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { getVersion } from "@tauri-apps/api/app";
-import { Image } from "@tauri-apps/api/image";
 import appIcon from "./assets/app-icon.png";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AUTHOR, DONATE_URL } from "./config";
+import { invoke } from "@tauri-apps/api/core";
+import { AUTHOR, AUTHOR_URL, DONATE_URL } from "./config";
+
+/** AppKit's About panel, with the LEEEON mark in the credit line. */
+async function showAbout() {
+  const bytes = new Uint8Array(await (await fetch(appIcon)).arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  await invoke("show_about", {
+    view: { name: "Deckprep", version: await getVersion(), author: AUTHOR, url: AUTHOR_URL, legal: "© 2026 · MIT licence", icon: btoa(bin) },
+  });
+}
 
 export interface MenuActions {
   settings: () => void;
@@ -30,18 +40,7 @@ export async function installMacMenu(a: MenuActions) {
   const app = await Submenu.new({
     text: "Deckprep",
     items: [
-      await PredefinedMenuItem.new({
-        text: "About Deckprep",
-        item: {
-          About: {
-            name: "Deckprep",
-            version: await getVersion(),
-            copyright: `Made by ${AUTHOR} in Amsterdam · © 2026 · MIT licence`,
-            // The full-size icon; the window icon is only 32 px.
-            icon: await Image.fromBytes(new Uint8Array(await (await fetch(appIcon)).arrayBuffer())).catch(() => undefined),
-          },
-        },
-      }),
+      await item("About Deckprep", () => void showAbout()),
       await item("Check for Updates…", a.checkUpdates),
       await sep(),
       await item("Settings…", a.settings, "CmdOrCtrl+,"),

@@ -131,12 +131,42 @@ pub struct TrackItem {
     /// User excluded this file from the export.
     pub skip: bool,
     pub error: Option<String>,
+    /// Hot and memory cues as the stick has them now.
+    #[serde(default)]
+    pub current_cues: Vec<CuePoint>,
+    /// Cues as they will be written. Starts as a copy of `current_cues`.
+    #[serde(default)]
+    pub cues: Vec<CuePoint>,
+    /// The stick's analysis file for this track ("/PIONEER/USBANLZ/…/ANLZ0000.DAT"), when it has one.
+    #[serde(default)]
+    pub analyze_path: String,
+}
+
+/// A cue point: hot cue A–H (slot 1–8) or a memory cue (slot 0).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CuePoint {
+    pub slot: u32,
+    pub ms: u32,
+    pub loop_end_ms: Option<u32>,
+    pub comment: String,
+    /// rekordbox palette index, 0 = the player's own colour.
+    pub color: u8,
+}
+
+impl CuePoint {
+    pub fn from_anlz(c: &cdj_export::anlz::Cue) -> Self {
+        CuePoint { slot: c.hot, ms: c.ms, loop_end_ms: c.loop_end_ms, comment: c.comment.clone(), color: c.color }
+    }
+    pub fn to_anlz(&self) -> cdj_export::anlz::Cue {
+        cdj_export::anlz::Cue { hot: self.slot, ms: self.ms, loop_end_ms: self.loop_end_ms, comment: self.comment.clone(), color: self.color }
+    }
 }
 
 impl TrackItem {
     /// Whether applying would change anything for this track.
     pub fn has_changes(&self) -> bool {
-        self.status != Status::Ready || self.current != self.proposed || self.proposed_art.is_some() || self.fix_extension.is_some() || self.convert_to.is_some()
+        self.status != Status::Ready || self.current != self.proposed || self.cues != self.current_cues || self.proposed_art.is_some() || self.fix_extension.is_some() || self.convert_to.is_some()
     }
 }
 

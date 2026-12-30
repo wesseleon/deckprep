@@ -11,11 +11,11 @@ export function Mark({ height = 12 }: { height?: number }) {
   );
 }
 
-/** "Made by ⟨mark⟩ LEEEON", the credit line. */
+/** "Made with love by ⟨mark⟩ LEEEON", the credit line. */
 export function Credit({ place }: { place?: boolean }) {
   return (
     <span className="credit">
-      Made by
+      Made with love by
       <a
         className="credit__link"
         href={AUTHOR_URL}

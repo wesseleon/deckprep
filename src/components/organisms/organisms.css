@@ -290,7 +290,7 @@
 /* ---- Table ---- */
 .table {
   container-type: inline-size;
-  --table-columns: var(--col-status) minmax(0, 2.2fr) minmax(0, 1.5fr) minmax(0, 1.5fr) minmax(0, 1fr) var(--col-number) var(--col-key)
+  --table-columns: var(--col-status) minmax(0, 2.6fr) minmax(0, 1.5fr) minmax(0, 1.4fr) minmax(0, 1fr) var(--col-number) var(--col-key)
     var(--col-time) var(--col-format);
   display: flex;
   flex-direction: column;
@@ -328,6 +328,16 @@
 .table__row--selected {
   background: var(--bg-selected);
   color: var(--text-on-selected);
+}
+/* On the selection's colour, every mark in the row turns to the selection's text colour,
+   as in Finder and Music: coloured icons and grey text don't read on it. */
+.table__row--selected .cell--status,
+.table__row--selected .cell--format,
+.table__row--selected .cell--format .cell__text {
+  color: var(--text-on-selected);
+}
+.table__row--selected .status-dot {
+  background: var(--text-on-selected);
 }
 .table__row--selected .cell--changed {
   color: inherit;
@@ -402,7 +412,7 @@
    conditions can't read custom properties, so the widths are literal.) */
 @container (max-width: 980px) {
   .table__row {
-    --table-columns: var(--col-status) minmax(0, 2.2fr) minmax(0, 1.5fr) minmax(0, 1.5fr) var(--col-number) var(--col-key) var(--col-time) var(--col-format);
+    --table-columns: var(--col-status) minmax(0, 2.6fr) minmax(0, 1.5fr) minmax(0, 1.4fr) var(--col-number) var(--col-key) var(--col-time) var(--col-format);
   }
   .cell--genre {
     display: none;
@@ -410,7 +420,7 @@
 }
 @container (max-width: 820px) {
   .table__row {
-    --table-columns: var(--col-status) minmax(0, 2fr) minmax(0, 1.5fr) var(--col-number) var(--col-key) var(--col-time) var(--col-format);
+    --table-columns: var(--col-status) minmax(0, 2.6fr) minmax(0, 1.4fr) var(--col-number) var(--col-key) var(--col-time) var(--col-format);
   }
   .cell--album {
     display: none;
@@ -418,7 +428,7 @@
 }
 @container (max-width: 620px) {
   .table__row {
-    --table-columns: var(--col-status) minmax(0, 2fr) minmax(0, 1.5fr) var(--col-number) var(--col-key) var(--col-time);
+    --table-columns: var(--col-status) minmax(0, 2.6fr) minmax(0, 1.4fr) var(--col-number) var(--col-key) var(--col-time);
   }
   .cell--format {
     display: none;
@@ -1174,7 +1184,10 @@
 }
 .tile-item__art {
   position: relative;
+  /* A box as big as the cover, so the play button's corner is the cover's. */
+  display: grid;
   padding: var(--space-2);
+  --play-badge-inset: calc(var(--space-2) + var(--space-3));
   border-radius: var(--tile-art-radius);
 }
 .tile-item__art .cover {
@@ -1220,11 +1233,12 @@
   font-size: var(--text-xs);
 }
 
-/* A play button that shows on hover, over a cover. */
+/* A play button that shows on hover, inside a cover's corner. The tile's cover sits
+   in a padded box (the selection square), so its corner moves in by that padding. */
 .play-badge {
   position: absolute;
-  right: var(--space-2);
-  bottom: var(--space-2);
+  right: var(--play-badge-inset);
+  bottom: var(--play-badge-inset);
   display: grid;
   place-items: center;
   width: var(--play-badge);
@@ -1269,6 +1283,7 @@
 }
 .player .cover {
   border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 var(--border-width) var(--glass-edge);
 }
 .player__transport {
   display: flex;
@@ -1290,11 +1305,41 @@
   width: var(--icon-size-large);
   height: var(--icon-size-large);
 }
+/* As controls on glass in macOS 26 and later: bare glyphs that get a soft round
+   highlight under the pointer and dim while pressed. */
+.player__button {
+  transition: background var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
+}
 .player__button:hover:not(:disabled) {
   background: var(--bg-subtle);
 }
+.player__button:active:not(:disabled) {
+  opacity: var(--pressed-opacity);
+}
+.player__button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 var(--focus-width) color-mix(in srgb, var(--accent, var(--accent-fallback)) 60%, transparent);
+}
+/* Closing is secondary: it shows while the pointer is over the bar. */
+.player__close {
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease);
+}
+.player:hover .player__close,
+.player__close:focus-visible {
+  opacity: 1;
+}
+.player__close .icon {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  color: var(--text-secondary);
+}
 .player__button:disabled {
   color: var(--text-tertiary);
+}
+.player .cover--thumb {
+  width: var(--player-art);
+  height: var(--player-art);
 }
 .player__now {
   flex: 1;
@@ -1388,6 +1433,38 @@
 .scrubber__track--active .scrubber__knob,
 .scrubber__track:focus-visible .scrubber__knob {
   transform: scale(1);
+}
+/* Hot cues on the line, each in its pad colour; a click plays from there. */
+.scrubber__cue {
+  position: absolute;
+  z-index: 1;
+  width: var(--scrub-cue-hover);
+  height: var(--scrub-cue-hover);
+  margin-left: calc(var(--scrub-cue-hover) / -2);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.scrubber__cue::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: var(--scrub-cue);
+  height: var(--scrub-cue);
+  border-radius: 50%;
+  background: var(--hot-cue);
+  box-shadow: 0 0 0 1px var(--bg-elevated);
+  transition: width var(--duration-fast) var(--ease), height var(--duration-fast) var(--ease);
+}
+.scrubber__cue:hover::after,
+.scrubber__cue:focus-visible::after {
+  width: var(--scrub-cue-hover);
+  height: var(--scrub-cue-hover);
+}
+.scrubber__cue:focus-visible {
+  outline: none;
 }
 .scrubber__track:focus-visible {
   outline: none;
@@ -1898,3 +1975,91 @@ button.pathbar__item:hover {
 .onboard .badge { font-size: var(--text-sm); padding: var(--space-1) var(--space-3); }
 .onboard .badge .icon { width: var(--icon-size); height: var(--icon-size); }
 
+
+/* ---- Hot cues: eight pads as on the players, and where they sit in the track ---- */
+.hot-cues {
+  display: grid;
+  gap: var(--space-3);
+}
+.hot-cues__strip {
+  position: relative;
+  height: var(--hot-cue-mark);
+  margin-inline-end: var(--hot-cue-mark);
+  background: linear-gradient(var(--bg-subtle), var(--bg-subtle)) center / 100% var(--space-1) no-repeat;
+}
+.hot-cues__mark {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: var(--hot-cue-mark);
+  height: var(--hot-cue-mark);
+  border-radius: var(--radius-sm);
+  background: var(--hot-cue);
+  color: var(--hot-cue-ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
+.hot-cues__actions {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.hot-cues__pads {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.hot-cues__pad {
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  min-height: var(--hot-cue-pad);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease), background var(--duration-fast) var(--ease);
+}
+.hot-cues__pad strong {
+  font-size: var(--text-sm);
+}
+.hot-cues__pad--set {
+  background: var(--hot-cue);
+  color: var(--hot-cue-ink);
+}
+.hot-cues__pad:active:not(:disabled) {
+  transform: scale(var(--press-scale));
+}
+.hot-cues__pad:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* A key as a small tag tinted in its Camelot colour, like macOS' own tags:
+   a capsule, small semibold text in the tag's colour on a faint fill of it. */
+.key-chip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--key-chip-height);
+  padding: 0 var(--key-chip-pad-x);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--key-chip, var(--text-tertiary)) var(--key-chip-tint), transparent);
+  color: color-mix(in srgb, var(--key-chip, var(--text-secondary)) var(--key-chip-ink), var(--text));
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+.table__row--selected .key-chip {
+  background: color-mix(in srgb, var(--on-accent) var(--key-chip-tint), transparent);
+  color: var(--on-accent);
+}
