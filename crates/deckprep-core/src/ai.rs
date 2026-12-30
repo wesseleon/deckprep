@@ -1,0 +1,152 @@
+//! Optional, bring-your-own-AI help for the cases matching can't settle:
+//! file names such as "track03_final_MASTER (bootleg).mp3" that no
+//! catalogue finds. Claude reads the names (never the audio) and suggests
+//! artist, title and mix. Claude goes through the Anthropic SDK; ChatGPT,
+//! Gemini, Mistral, Ollama, LM Studio and any other OpenAI-compatible server
+//! go through the chat completions API. Nothing is sent unless the user sets
+//! one up and asks for it.
+
+use anthropic::types::messages::{EffortLevel, MessageCreateParams, MessageParam, OutputConfig};
+use anthropic::Client;
+
+pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Guess {
+    /// Index of the file in the request.
+    pub index: u32,
+    pub artist: String,
+    pub title: String,
+    /// "Extended Mix", "Bootleg", "" when none.
+    pub mix: String,
+    /// A DJ genre if the name gives it away, else "".
+    pub genre: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct Guesses {
+    pub tracks: Vec<Guess>,
+}
+
+/// One file to name: its file name, folder and whatever tags it has.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Item {
+    pub file_name: String,
+    pub folder: String,
+    pub artist: String,
+    pub title: String,
+}
+
+const PROMPT: &str = "You help a DJ tidy the tags of audio files before they go on a USB stick for CDJs. \
+For each file below, work out the track's artist, title and mix name from its file name, folder and any tags it already has. \
+File names come in many shapes: \"Artist - Title\", \"Title - Artist\", leading track numbers, underscores, words such as \
+\"final\", \"master\", \"320\" or download-site names that are not part of the title. Put remix, edit, bootleg or extended \
+information in `mix` and keep it out of `title`. Use the artist's usual capitalisation. If a field can't be told from the \
+name, leave it empty rather than guessing. Only fill `genre` when the name or folder states one. Return one entry per file, \
+with the file's index.";
+
+/// Which AI to ask.
+#[derive(Debug, Clone, Default)]
+pub struct Provider {
+    /// "claude", or anything else for an OpenAI-compatible server.
+    pub kind: String,
+    pub api_key: String,
+    pub model: String,
+    /// For OpenAI-compatible servers, e.g. "https://api.mistral.ai/v1".
+    pub base_url: String,
+}
+
+/// Asks the chosen AI for artist / title / mix for up to 50 files at a time.
+pub async fn guess(p: &Provider, items: &[Item]) -> Result<Vec<Guess>, String> {
+    if p.kind == "claude" || p.kind.is_empty() {
+        return guess_names(&p.api_key, &p.model, items).await;
+    }
+    if p.base_url.trim().is_empty() {
+        return Err("Add the server address in Settings → AI".into());
+    }
+    if p.model.trim().is_empty() {
+        return Err("Add a model name in Settings → AI".into());
+    }
+    let local = p.base_url.contains("localhost") || p.base_url.contains("127.0.0.1");
+    if p.api_key.trim().is_empty() && !local {
+        return Err("Add an API key in Settings → AI to use this".into());
+    }
+    let client = reqwest::Client::new();
+    let url = format!("{}/chat/completions", p.base_url.trim().trim_end_matches('/'));
+    let mut out = vec![];
+    for (chunk_no, chunk) in items.chunks(50).enumerate() {
+        let text = format!(
+            "{PROMPT}\n\nAnswer with JSON only, in this shape: {{\"tracks\": [{{\"index\": 0, \"artist\": \"\", \"title\": \"\", \"mix\": \"\", \"genre\": \"\"}}]}}\n\n<files>\n{}\n</files>",
+            files_json(chunk_no, chunk)
+        );
+        let mut req = client.post(&url).json(&serde_json::json!({
+            "model": p.model.trim(),
+            "messages": [{ "role": "user", "content": text }],
+        }));
+        if !p.api_key.trim().is_empty() {
+            req = req.bearer_auth(p.api_key.trim());
+        }
+        let res = req.send().await.map_err(|e| if local { format!("Couldn’t reach {}. Is the server running?", p.base_url) } else { e.to_string() })?;
+        let status = res.status();
+        let v: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            let msg = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("request failed");
+            return Err(format!("{}: {msg}", status.as_u16()));
+        }
+        let content = v["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+        out.extend(parse_reply(content)?);
+    }
+    Ok(out)
+}
+
+/// The prompt for one batch, for models this crate doesn't call itself (Apple Intelligence).
+pub fn prompt_for(first_index: usize, chunk: &[Item]) -> String {
+    let list: Vec<serde_json::Value> = chunk
+        .iter()
+        .enumerate()
+        .map(|(i, it)| serde_json::json!({ "index": first_index + i, "file": it.file_name, "folder": it.folder, "artistTag": it.artist, "titleTag": it.title }))
+        .collect();
+    format!(
+        "{PROMPT}\n\nAnswer with JSON only, in this shape: {{\"tracks\": [{{\"index\": 0, \"artist\": \"\", \"title\": \"\", \"mix\": \"\", \"genre\": \"\"}}]}}\n\n<files>\n{}\n</files>",
+        serde_json::to_string(&list).unwrap()
+    )
+}
+
+/// Reads the guesses out of a model's text reply.
+pub fn parse_reply(content: &str) -> Result<Vec<Guess>, String> {
+    let json = match (content.find('{'), content.rfind('}')) {
+        (Some(a), Some(b)) if b > a => &content[a..=b],
+        _ => return Err("The AI didn't return names".into()),
+    };
+    serde_json::from_str::<Guesses>(json).map(|g| g.tracks).map_err(|e| format!("The AI didn't return names: {e}"))
+}
+
+fn files_json(chunk_no: usize, chunk: &[Item]) -> String {
+    let list: Vec<serde_json::Value> = chunk
+        .iter()
+        .enumerate()
+        .map(|(i, it)| serde_json::json!({ "index": chunk_no * 50 + i, "file": it.file_name, "folder": it.folder, "artistTag": it.artist, "titleTag": it.title }))
+        .collect();
+    serde_json::to_string_pretty(&list).unwrap()
+}
+
+/// Asks Claude for artist / title / mix for up to 50 files at a time.
+pub async fn guess_names(api_key: &str, model: &str, items: &[Item]) -> Result<Vec<Guess>, String> {
+    if api_key.trim().is_empty() {
+        return Err("Add an Anthropic API key in Settings → AI to use this".into());
+    }
+    let client = Client::new(api_key.trim()).map_err(|e| e.to_string())?;
+    let mut out = vec![];
+    for (chunk_no, chunk) in items.chunks(50).enumerate() {
+        let text = format!("{PROMPT}\n\n<files>\n{}\n</files>", files_json(chunk_no, chunk));
+        let params = MessageCreateParams::new(if model.is_empty() { DEFAULT_MODEL } else { model }, [MessageParam::user(text)], 16000)
+            .output_config(OutputConfig::new().effort(EffortLevel::Low));
+        let reply = client.messages().parse::<Guesses>(params).await.map_err(|e| e.to_string())?;
+        match reply.parsed_output {
+            Ok(g) => out.extend(g.tracks),
+            Err(e) => return Err(format!("Claude didn't return names: {e}")),
+        }
+    }
+    Ok(out)
+}

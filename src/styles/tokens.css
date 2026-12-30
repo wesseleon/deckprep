@@ -1,0 +1,606 @@
+/*
+ * Design tokens. Components use only these variables; each platform sets
+ * its own values so the app looks at home: macOS (AppKit), Windows
+ * (Fluent / WinUI 3) and Linux (GNOME / libadwaita). Light and dark follow
+ * the system unless the user picks one ([data-theme]).
+ */
+
+:root {
+  /* Spacing scale */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-9: 32px;
+  --space-10: 48px;
+
+  /* Layout */
+  --sidebar-width: 220px;
+  --inspector-width: 340px;
+  --toolbar-height: 52px;
+  --row-height: 40px;
+  --row-height-compact: 28px;
+  --thumb-size: 28px;
+  --cover-size: 132px;
+  --dialog-width: 560px;
+  --dialog-wide: 720px;
+  --icon-size: 16px;
+  --icon-size-small: 12px;
+  --icon-stroke: 1.4;
+  --titlebar-inset: 0px;
+  --statusbar-height: 26px;
+  --header-height: 28px;
+  --status-dot: 8px;
+  --cover-size-small: 72px;
+  --welcome-width: 480px;
+  --welcome-title: 26px;
+  --source-row: 40px;
+  /* The unified NSToolbar's height on macOS 26/27. */
+  --native-toolbar-height: 52px;
+  --tile-size: 148px;
+  --play-badge: 28px;
+  --column-width: 240px;
+  --gallery-art: 640px;
+  --gallery-thumb: 52px;
+  --radius-xs: 3px;
+  --player-height: 56px;
+  --player-button: 30px;
+  --icon-size-large: 20px;
+  --scrub-hit: 14px;
+  --scrub-line: 3px;
+  --scrub-line-hover: 5px;
+  --scrub-knob: 11px;
+  --player-meta: 220px;
+  --sidebar-indent: 14px;
+  --settings-nav-width: 160px;
+  --field-label-width: 104px;
+  --col-status: 28px;
+  --col-thumb: 40px;
+  --col-number: 64px;
+  --col-key: 56px;
+  --col-time: 56px;
+  --col-format: 132px;
+  --list-max-height: 240px;
+  --scrollbar-size: 10px;
+  --z-banner: 10;
+  --z-dialog: 100;
+  --opacity-disabled: 0.45;
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Type */
+  --font-ui: system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Source Code Pro", monospace;
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-md: 13px;
+  --text-lg: 15px;
+  --text-xl: 20px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --line-tight: 1.2;
+  --line: 1.4;
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+  --border-width: 1px;
+  --focus-width: 3px;
+  --focus-ring: color-mix(in srgb, var(--accent, var(--accent-fallback)) 50%, transparent);
+
+  /* Controls */
+  --control-height: 24px;
+  --control-height-lg: 32px;
+  --control-padding: 0 var(--space-4);
+
+  /* Status colours (shared meaning on every platform) */
+  --green: #28a745;
+  --orange: #e8890c;
+  --red: #e5484d;
+  --blue: #0a84ff;
+  --purple: #8e5cf7;
+
+  color-scheme: light dark;
+}
+
+/* ---------- Colour, light ---------- */
+:root,
+[data-theme="light"] {
+  --accent: AccentColor;
+  --accent-fallback: #0a84ff;
+  --on-accent: #ffffff;
+  --bg-window: #ececec;
+  --bg-content: #ffffff;
+  --bg-sidebar: rgba(236, 236, 236, 0.72);
+  --bg-elevated: #ffffff;
+  --bg-control: #ffffff;
+  --bg-control-hover: #f5f5f5;
+  --bg-control-active: #e6e6e6;
+  --bg-field: #ffffff;
+  --bg-row-alt: #f4f5f5;
+  --bg-row-hover: rgba(0, 0, 0, 0.04);
+  --bg-selected: var(--accent);
+  --bg-selected-inactive: #dcdcdc;
+  --bg-subtle: rgba(0, 0, 0, 0.04);
+  --bg-overlay: rgba(0, 0, 0, 0.25);
+  --text: rgba(0, 0, 0, 0.88);
+  --text-secondary: rgba(0, 0, 0, 0.55);
+  --text-tertiary: rgba(0, 0, 0, 0.32);
+  --text-on-selected: #ffffff;
+  --border: rgba(0, 0, 0, 0.12);
+  --border-strong: rgba(0, 0, 0, 0.22);
+  --separator: rgba(0, 0, 0, 0.09);
+  --shadow-control: 0 0.5px 1px rgba(0, 0, 0, 0.15), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --shadow-dialog: 0 20px 60px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+  --changed: #d97706;
+  --changed-bg: rgba(245, 158, 11, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --on-accent: #ffffff;
+    --bg-window: #1e1e1e;
+    --bg-content: #1e1e1e;
+    --bg-sidebar: rgba(40, 40, 40, 0.6);
+    --bg-elevated: #2a2a2a;
+    --bg-control: rgba(255, 255, 255, 0.1);
+    --bg-control-hover: rgba(255, 255, 255, 0.14);
+    --bg-control-active: rgba(255, 255, 255, 0.2);
+    --bg-field: rgba(255, 255, 255, 0.06);
+    --bg-row-alt: rgba(255, 255, 255, 0.03);
+    --bg-row-hover: rgba(255, 255, 255, 0.05);
+    --bg-selected-inactive: rgba(255, 255, 255, 0.12);
+    --bg-subtle: rgba(255, 255, 255, 0.05);
+    --bg-overlay: rgba(0, 0, 0, 0.45);
+    --text: rgba(255, 255, 255, 0.88);
+    --text-secondary: rgba(255, 255, 255, 0.55);
+    --text-tertiary: rgba(255, 255, 255, 0.3);
+    --border: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.2);
+    --separator: rgba(255, 255, 255, 0.08);
+    --shadow-control: 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+    --shadow-dialog: 0 20px 60px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
+    --changed: #fbbf24;
+    --changed-bg: rgba(251, 191, 36, 0.12);
+  }
+}
+
+[data-theme="dark"] {
+  --on-accent: #ffffff;
+  --bg-window: #1e1e1e;
+  --bg-content: #1e1e1e;
+  --bg-sidebar: rgba(40, 40, 40, 0.6);
+  --bg-elevated: #2a2a2a;
+  --bg-control: rgba(255, 255, 255, 0.1);
+  --bg-control-hover: rgba(255, 255, 255, 0.14);
+  --bg-control-active: rgba(255, 255, 255, 0.2);
+  --bg-field: rgba(255, 255, 255, 0.06);
+  --bg-row-alt: rgba(255, 255, 255, 0.03);
+  --bg-row-hover: rgba(255, 255, 255, 0.05);
+  --bg-selected-inactive: rgba(255, 255, 255, 0.12);
+  --bg-subtle: rgba(255, 255, 255, 0.05);
+  --bg-overlay: rgba(0, 0, 0, 0.45);
+  --text: rgba(255, 255, 255, 0.88);
+  --text-secondary: rgba(255, 255, 255, 0.55);
+  --text-tertiary: rgba(255, 255, 255, 0.3);
+  --border: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --separator: rgba(255, 255, 255, 0.08);
+  --shadow-control: 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --shadow-dialog: 0 20px 60px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.15);
+  --changed: #fbbf24;
+  --changed-bg: rgba(251, 191, 36, 0.12);
+}
+
+/* ---------- macOS: AppKit metrics, SF Pro, vibrant sidebar ---------- */
+[data-platform="macos"] {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --text-md: 13px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --control-height: 22px;
+  --control-height-lg: 28px;
+  --titlebar-inset: 78px; /* room for the traffic lights */
+  --toolbar-height: 50px; /* centred on the traffic lights (18 pt in, 18 pt down) */
+  --bg-window: transparent; /* the window's vibrancy shows through the sidebar */
+  /* Sidebar and list sizes follow System Settings → Appearance → Sidebar icon size, as Finder does.
+     Medium is the default; data-size is set from the system at launch. */
+  --sidebar-row: 32px;
+  --sidebar-text: 13px;
+  --sidebar-icon: 23px;
+  --sidebar-heading: 11px;
+  --sidebar-item-radius: 10px;
+  --sidebar-selection: rgba(0, 0, 0, 0.08);
+  --list-text: 13px;
+  --row-height: 40px;
+  --thumb-size: 28px;
+}
+[data-platform="macos"][data-size="small"] {
+  --sidebar-row: 26px;
+  --sidebar-text: 12px;
+  --sidebar-icon: 16px;
+  --sidebar-heading: 10px;
+  --list-text: 12px;
+  --row-height: 34px;
+  --thumb-size: 24px;
+}
+[data-platform="macos"][data-size="large"] {
+  --sidebar-row: 40px;
+  --sidebar-text: 15px;
+  --sidebar-icon: 28px;
+  --sidebar-heading: 13px;
+  --list-text: 15px;
+  --row-height: 46px;
+  --thumb-size: 34px;
+}
+/* The window's sidebar material shows through everywhere the page doesn't paint (the sidebar);
+   this beats the dark-mode :root rules above. */
+:root[data-platform="macos"]:not([data-glass="off"]) {
+  --bg-window: transparent;
+  --bg-sidebar: transparent;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-platform="macos"]:not([data-theme="light"]) {
+    --sidebar-selection: rgba(255, 255, 255, 0.1);
+  }
+}
+:root[data-platform="macos"][data-theme="dark"] {
+  --sidebar-selection: rgba(255, 255, 255, 0.1);
+}
+/* Liquid Glass off: a solid window, no vibrancy behind it. */
+[data-platform="macos"][data-glass="off"] {
+  --bg-window: #ececec;
+}
+@media (prefers-color-scheme: dark) {
+  [data-platform="macos"][data-glass="off"]:not([data-theme="light"]) {
+    --bg-window: #282828;
+  }
+}
+[data-platform="macos"][data-glass="off"][data-theme="dark"] {
+  --bg-window: #282828;
+}
+
+/* ---------- Windows: Fluent / WinUI 3, Segoe UI Variable, Mica ---------- */
+[data-platform="windows"] {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --text-sm: 12px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --radius-sm: 4px;
+  --radius: 4px;
+  --radius-lg: 8px;
+  --control-height: 32px;
+  --control-height-lg: 32px;
+  --control-padding: 0 var(--space-5);
+  --row-height: 44px;
+  --accent: #005fb8;
+  --toolbar-height: 56px;
+  --bg-window: transparent; /* Mica shows through */
+  --bg-sidebar: transparent;
+  --bg-content: rgba(255, 255, 255, 0.7);
+  --bg-control: rgba(255, 255, 255, 0.7);
+  --bg-control-hover: rgba(249, 249, 249, 0.5);
+  --shadow-control: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 0 rgba(0, 0, 0, 0.12);
+}
+@media (prefers-color-scheme: dark) {
+  [data-platform="windows"]:not([data-theme="light"]) {
+    --accent: #60cdff;
+    --on-accent: #000000;
+    --bg-window: transparent;
+    --bg-sidebar: transparent;
+    --bg-content: rgba(58, 58, 58, 0.3);
+    --bg-control: rgba(255, 255, 255, 0.06);
+    --bg-control-hover: rgba(255, 255, 255, 0.08);
+    --shadow-control: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+}
+[data-platform="windows"][data-theme="dark"] {
+  --accent: #60cdff;
+  --on-accent: #000000;
+  --bg-window: transparent;
+  --bg-sidebar: transparent;
+  --bg-content: rgba(58, 58, 58, 0.3);
+  --bg-control: rgba(255, 255, 255, 0.06);
+  --bg-control-hover: rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- Linux: GNOME / libadwaita ---------- */
+[data-platform="linux"] {
+  --font-ui: "Adwaita Sans", Cantarell, "Inter", "Noto Sans", "Ubuntu", system-ui, sans-serif;
+  --text-sm: 12px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --radius-sm: 6px;
+  --radius: 9px;
+  --radius-lg: 12px;
+  --control-height: 34px;
+  --control-height-lg: 34px;
+  --control-padding: 0 var(--space-5);
+  --row-height: 46px;
+  --accent: #3584e4;
+  --bg-window: #fafafb;
+  --bg-sidebar: #ebebed;
+  --bg-content: #ffffff;
+  --bg-control: rgba(0, 0, 6, 0.08);
+  --bg-control-hover: rgba(0, 0, 6, 0.12);
+  --bg-control-active: rgba(0, 0, 6, 0.18);
+  --bg-field: rgba(0, 0, 6, 0.06);
+  --shadow-control: none;
+  --toolbar-height: 47px;
+}
+@media (prefers-color-scheme: dark) {
+  [data-platform="linux"]:not([data-theme="light"]) {
+    --accent: #78aeed;
+    --bg-window: #222226;
+    --bg-sidebar: #2e2e32;
+    --bg-content: #1d1d20;
+    --bg-control: rgba(255, 255, 255, 0.1);
+    --bg-control-hover: rgba(255, 255, 255, 0.15);
+    --bg-control-active: rgba(255, 255, 255, 0.2);
+    --bg-field: rgba(255, 255, 255, 0.08);
+  }
+}
+[data-platform="linux"][data-theme="dark"] {
+  --accent: #78aeed;
+  --bg-window: #222226;
+  --bg-sidebar: #2e2e32;
+  --bg-content: #1d1d20;
+  --bg-control: rgba(255, 255, 255, 0.1);
+  --bg-control-hover: rgba(255, 255, 255, 0.15);
+  --bg-control-active: rgba(255, 255, 255, 0.2);
+  --bg-field: rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- Settings window ---------- */
+:root {
+  --switch-width: 38px;
+  --switch-height: 22px;
+  --switch-knob-inset: 2px;
+  --pref-page-padding: var(--space-7);
+  --pref-page-max: 100%;
+  --pref-field-width: 220px;
+  --pref-number-width: 72px;
+  --pref-row-min: 40px;
+  --pref-row-padding: var(--space-4) var(--space-5);
+  --pref-row-gap: var(--space-6);
+  --pref-group-gap: var(--space-7);
+  --pref-group-radius: var(--radius-lg);
+  --pref-card-gap: 0px;
+  --pref-title-size: var(--text-md);
+  --pref-description-size: var(--text-sm);
+  --pref-group-title-size: var(--text-md);
+  --pref-group-title-weight: var(--weight-semibold);
+  --pref-tab-icon: 22px;
+  --pref-tab-min: 64px;
+  --pref-titlebar: 32px;
+  --pref-nav-width: 240px;
+  --pref-page-title-size: 28px;
+  --bg-window-solid: #ececec;
+  --bg-group: #ffffff;
+  --border-group: rgba(0, 0, 0, 0.07);
+  --shadow-group: none;
+  --bg-switch-off: rgba(0, 0, 0, 0.12);
+  --switch-off-border: transparent;
+  --switch-knob-off: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-window-solid: #222222;
+    --bg-group: rgba(255, 255, 255, 0.05);
+    --border-group: rgba(255, 255, 255, 0.07);
+    --bg-switch-off: rgba(255, 255, 255, 0.14);
+    --switch-knob-off: #e8e8e8;
+  }
+}
+[data-theme="dark"] {
+  --bg-window-solid: #222222;
+  --bg-group: rgba(255, 255, 255, 0.05);
+  --border-group: rgba(255, 255, 255, 0.07);
+  --bg-switch-off: rgba(255, 255, 255, 0.14);
+  --switch-knob-off: #e8e8e8;
+}
+
+/* macOS 26+ System Settings–style forms: mini switches, 10 pt rounded groups. */
+[data-platform="macos"] {
+  --pref-row-min: 38px;
+  --pref-row-padding: var(--space-4) var(--space-5);
+  --pref-group-radius: 12px;
+}
+/* macOS knobs stay white in dark mode too. */
+[data-platform="macos"],
+[data-platform="macos"][data-theme="dark"] {
+  --switch-knob-off: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  [data-platform="macos"]:not([data-theme="light"]) {
+    --switch-knob-off: #ffffff;
+  }
+}
+
+/* Windows 11 settings cards (WinUI 3 SettingsCard). */
+[data-platform="windows"] {
+  --switch-width: 40px;
+  --switch-height: 20px;
+  --switch-knob-inset: 4px;
+  --switch-off-border: rgba(0, 0, 0, 0.6);
+  --switch-knob-off: rgba(0, 0, 0, 0.6);
+  --bg-switch-off: transparent;
+  --pref-row-min: 68px;
+  --pref-row-padding: var(--space-5) var(--space-6);
+  --pref-group-radius: var(--radius);
+  --pref-card-gap: var(--space-1);
+  --pref-title-size: var(--text-md);
+  --pref-description-size: var(--text-sm);
+  --pref-group-title-size: var(--text-md);
+  --pref-page-padding: var(--space-6) var(--space-9) var(--space-9);
+  --bg-group: rgba(255, 255, 255, 0.7);
+  --border-group: rgba(0, 0, 0, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  [data-platform="windows"]:not([data-theme="light"]) {
+    --bg-group: rgba(255, 255, 255, 0.05);
+    --border-group: rgba(0, 0, 0, 0.1);
+    --switch-off-border: rgba(255, 255, 255, 0.6);
+    --switch-knob-off: rgba(255, 255, 255, 0.8);
+  }
+}
+[data-platform="windows"][data-theme="dark"] {
+  --bg-group: rgba(255, 255, 255, 0.05);
+  --border-group: rgba(0, 0, 0, 0.1);
+  --switch-off-border: rgba(255, 255, 255, 0.6);
+  --switch-knob-off: rgba(255, 255, 255, 0.8);
+}
+
+/* GNOME preferences (libadwaita boxed lists). */
+[data-platform="linux"] {
+  --switch-width: 48px;
+  --switch-height: 26px;
+  --switch-knob-inset: 3px;
+  --pref-row-min: 50px;
+  --pref-row-padding: var(--space-4) var(--space-5);
+  --pref-group-radius: var(--radius-lg);
+  --pref-page-max: 600px;
+  --pref-page-padding: var(--space-8) var(--space-5);
+  --pref-group-title-weight: var(--weight-bold);
+  --bg-window-solid: #fafafb;
+  --bg-group: #ffffff;
+  --border-group: rgba(0, 0, 6, 0.03);
+  --shadow-group: 0 1px 3px rgba(0, 0, 6, 0.07);
+  --bg-switch-off: rgba(0, 0, 6, 0.15);
+}
+@media (prefers-color-scheme: dark) {
+  [data-platform="linux"]:not([data-theme="light"]) {
+    --bg-window-solid: #222226;
+    --bg-group: rgba(255, 255, 255, 0.08);
+    --border-group: transparent;
+    --shadow-group: none;
+    --bg-switch-off: rgba(255, 255, 255, 0.15);
+  }
+}
+[data-platform="linux"][data-theme="dark"] {
+  --bg-window-solid: #222226;
+  --bg-group: rgba(255, 255, 255, 0.08);
+  --border-group: transparent;
+  --shadow-group: none;
+  --bg-switch-off: rgba(255, 255, 255, 0.15);
+}
+
+/* ---------- Brand, glass, motion, feedback ---------- */
+:root {
+  /* From the app icon */
+  --brand: #c6e23c;
+  --brand-strong: #a9d11c;
+  --brand-ink: #1c2306;
+
+  /* Motion */
+  --duration-slow: 420ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --press-scale: 0.96;
+  --lift: -2px;
+  --stagger: 60ms;
+
+  /* Glass (CSS side, over the native Liquid Glass or the page) */
+  --glass-blur: 24px;
+  --glass-bg: rgba(255, 255, 255, 0.6);
+  --glass-bg-hover: rgba(255, 255, 255, 0.78);
+  --glass-edge: rgba(0, 0, 0, 0.08);
+  --glass-highlight: rgba(255, 255, 255, 0.95);
+  --glass-shadow: 0 2px 12px rgba(0, 0, 0, 0.08), 0 0.5px 1.5px rgba(0, 0, 0, 0.1);
+  --sidebar-inset: 8px;
+  --sidebar-radius: 18px;
+
+  /* Feedback */
+  --toast-width: 340px;
+  /* Grouped forms, as in macOS Settings and inspectors. */
+  --group-radius: 10px;
+  --group-bg: rgba(127, 127, 127, 0.1);
+  --form-row-height: 34px;
+  --form-label-width: 96px;
+  --form-reveal: 18px;
+  --list-inset: 10px;
+  --col-row-height: 26px;
+  --col-icon: 18px;
+  --col-chevron: 10px;
+  --tile-art-radius: 10px;
+  --tile-label-radius: 5px;
+  --tile-label-line: 1.35;
+  --tile-selected-bg: rgba(127, 127, 127, 0.22);
+  --help-donate-width: 360px;
+  --pathbar-height: 28px;
+  --pathbar-chevron: 9px;
+  --row-radius: 8px;
+  --popup-chevron: 22px;
+  --popup-chevron-glyph: 11px;
+  --popup-chevron-bg: rgba(127, 127, 127, 0.18);
+  --popup-chevron-bg-hover: rgba(127, 127, 127, 0.28);
+  --form-reveal-glyph: 10px;
+  --info-art: 200px;
+  --toast-radius-macos: 18px;
+  --toast-badge: 16px;
+  --toast-close: 18px;
+  --toast-close-glyph: 8px;
+  --toast-bg-macos: var(--glass-bg);
+  --z-toast: 200;
+  --z-drop: 150;
+  --flash: color-mix(in srgb, var(--accent, var(--accent-fallback)) 22%, transparent);
+
+  /* Welcome */
+  --app-icon-size: 96px;
+  --tile-min: 200px;
+
+  /* Help */
+  --help-nav-width: 240px;
+  --help-article-max: 640px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --glass-bg: rgba(64, 64, 64, 0.42);
+    --glass-bg-hover: rgba(80, 80, 80, 0.55);
+    --glass-edge: rgba(255, 255, 255, 0.1);
+    --glass-highlight: rgba(255, 255, 255, 0.24);
+    --glass-shadow: 0 2px 14px rgba(0, 0, 0, 0.35), 0 0.5px 1.5px rgba(0, 0, 0, 0.4);
+  }
+}
+[data-theme="dark"] {
+  --glass-bg: rgba(64, 64, 64, 0.42);
+  --glass-bg-hover: rgba(80, 80, 80, 0.55);
+  --glass-edge: rgba(255, 255, 255, 0.1);
+  --glass-highlight: rgba(255, 255, 255, 0.24);
+  --glass-shadow: 0 2px 14px rgba(0, 0, 0, 0.35), 0 0.5px 1.5px rgba(0, 0, 0, 0.4);
+}
+
+/* macOS 26/27 controls: capsule push buttons, wider switches with a pill knob. */
+[data-platform="macos"] {
+  --control-height: 24px;
+  --control-height-lg: 32px;
+  --radius-control: var(--radius-pill);
+  --control-padding: 0 var(--space-5);
+  --switch-width: 40px;
+  --switch-height: 22px;
+  --switch-knob-inset: 2px;
+  --switch-knob-width: 24px;
+  --toolbar-control: 32px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration: 0ms;
+    --duration-slow: 0ms;
+    --stagger: 0ms;
+    --press-scale: 1;
+    --lift: 0px;
+  }
+}

@@ -1,0 +1,550 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { api, needOf, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
+import { folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
+import { installMacMenu, type MenuActions } from "./menu";
+import { ApplyDialog, DropZone, ImportDialog, Inspector, PathBar, PlayerBar, Sidebar, Toasts, Toolbar, TrackColumns, TrackGallery, TrackGrid, TrackTable, UpdateBanner, Welcome, type UpdateState } from "./components/organisms";
+import { player } from "./player";
+import { useStatus, n, toast } from "./feedback";
+import { listen } from "@tauri-apps/api/event";
+import { ProgressBar } from "./components/atoms";
+
+const TASK: Record<string, string> = {
+  scan: "Reading files",
+  analyze: "Analyzing",
+  lookup: "Finding info",
+  playlist: "Matching playlist",
+  ai: "Fixing names",
+};
+
+const FILTER_TITLE: Record<string, string> = {
+  all: "All Tracks",
+  process: "Needs Processing",
+  pending: "Changes to Write",
+  ready: "Ready",
+  problems: "Needs a Look",
+};
+
+export default function App({ platform = "linux" }: { platform?: string }) {
+  const [settings, setSettings] = useState<SettingsView | null>(null);
+  const [volumes, setVolumes] = useState<Volume[]>([]);
+  const [library, setLibrary] = useState<LibraryView | null>(null);
+  const [filter, setFilter] = useState<Filter>({ kind: "all" });
+  const [inspectorShown, setInspectorShown] = useState(() => localStorage.getItem("inspector") !== "hidden");
+  const toggleInspector = () =>
+    setInspectorShown((v) => {
+      localStorage.setItem("inspector", v ? "hidden" : "shown");
+      return !v;
+    });
+  // Back and Forward through the places viewed, as in Finder.
+  const hist = useRef<{ list: Filter[]; pos: number; moving: boolean }>({ list: [{ kind: "all" }], pos: 0, moving: false });
+  useEffect(() => {
+    const h = hist.current;
+    if (h.moving) {
+      h.moving = false;
+      return;
+    }
+    if (JSON.stringify(h.list[h.pos]) === JSON.stringify(filter)) return;
+    h.list = [...h.list.slice(0, h.pos + 1), filter].slice(-50);
+    h.pos = h.list.length - 1;
+  }, [filter]);
+  const go = (d: number) => {
+    const h = hist.current;
+    const to = h.pos + d;
+    if (to < 0 || to >= h.list.length) return;
+    h.pos = to;
+    h.moving = true;
+    setFilter(h.list[to]);
+  };
+  const [query, setQuery] = useState("");
+  // Finder's views and groups, remembered between launches.
+  const [view, setViewState] = useState<ViewMode>(() => (localStorage.getItem("view") as ViewMode) || "list");
+  const [group, setGroupState] = useState<GroupBy>(() => (localStorage.getItem("group") as GroupBy) || "none");
+  const setView = (v: ViewMode) => {
+    localStorage.setItem("view", v);
+    setViewState(v);
+  };
+  const setGroup = (g: GroupBy) => {
+    localStorage.setItem("group", g);
+    setGroupState(g);
+  };
+  const native = platform === "macos";
+  const status = useStatus();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [applying, setApplying] = useState<{ running: boolean; report: Report | null; error: string | null } | null>(null);
+  const [update, setUpdate] = useState<UpdateState | null>(null);
+  const pendingUpdate = useRef<Update | null>(null);
+  const [dragging, setDragging] = useState(false);
+  /** Tracks that just changed, highlighted for a moment. */
+  const [flash, setFlash] = useState<Set<string>>(new Set());
+  const flashTimer = useRef<number | undefined>(undefined);
+  const flashIds = useCallback((ids: string[]) => {
+    setFlash(new Set(ids));
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(new Set()), 1400);
+  }, []);
+
+  // ---- Loading ----
+  const refreshVolumes = useCallback(() => api.listVolumes().then(setVolumes).catch(() => {}), []);
+  useEffect(() => {
+    api.getSettings().then(setSettings);
+    refreshVolumes();
+    const t = window.setInterval(refreshVolumes, 4000);
+    return () => window.clearInterval(t);
+  }, [refreshVolumes]);
+
+  // Theme: follow the system unless the user picked one.
+  useEffect(() => {
+    const theme = settings?.settings.theme ?? "system";
+    if (theme === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+  }, [settings?.settings.theme]);
+
+  // Liquid Glass (macOS 26+), unless turned off in Settings.
+  useEffect(() => {
+    document.documentElement.dataset.glass = settings?.settings.glass && settings.glassSupported ? "on" : "off";
+  }, [settings?.settings.glass, settings?.glassSupported]);
+
+  // Progress events, and tracks that changed in the background.
+  useEffect(() => {
+    const un = [
+      onProgress((p) => setProgress(p)),
+      // The Settings window saves; this window follows.
+      onSettingsChanged(setSettings),
+      onLibraryChanged((lib) => setLibrary((cur) => (cur && cur.root === lib.root ? lib : cur))),
+      onTracksUpdated((ts) => {
+        flashIds(ts.map((t) => t.id));
+        setLibrary((lib) => {
+          if (!lib) return lib;
+          const by = new Map(ts.map((t) => [t.id, t]));
+          return { ...lib, tracks: lib.tracks.map((t) => by.get(t.id) ?? t) };
+        });
+      }),
+    ];
+    return () => un.forEach((p) => p.then((f) => f()));
+  }, [flashIds]);
+
+  const openLibrary = useCallback(async (path: string) => {
+    setBusy(TASK.scan);
+    setError(null);
+    try {
+      const lib = await api.openLibrary(path);
+      setLibrary(lib);
+      setSelected(new Set());
+      const todo = lib.tracks.filter((t) => needOf(t) === "process").length;
+      setFilter({ kind: todo ? "process" : "all" });
+      if (lib.tracks.length === 0) toast("info", `No music in ${lib.name}`, { detail: "Deckprep looks for MP3, AAC, ALAC, FLAC, WAV and AIFF files." });
+      else if (todo) toast("info", `${lib.name} is open`, { detail: `${n(todo, "track")} of ${lib.tracks.length} need processing.` });
+      else toast("success", `${lib.name} is ready`, { detail: `All ${n(lib.tracks.length, "track")} are ready for the players.` });
+      api.getSettings().then(setSettings);
+    } catch (e) {
+      toast("error", "Couldn’t open that", { detail: String(e) });
+    } finally {
+      setBusy(null);
+      setProgress(null);
+    }
+  }, []);
+
+  const openFolder = useCallback(async () => {
+    const dir = await open({ directory: true, title: "Open a USB stick or music folder" });
+    if (typeof dir === "string") openLibrary(dir);
+  }, [openLibrary]);
+
+  // Drop a folder on the window to open it.
+  useEffect(() => {
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      const t = e.payload.type;
+      setDragging(t === "enter" || t === "over");
+      if (t === "drop" && e.payload.paths[0]) openLibrary(e.payload.paths[0]);
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [openLibrary]);
+
+  // ---- Derived ----
+  const visible = useMemo(() => (library ? library.tracks.filter((t) => matches(t, filter, library) && search(t, query)) : []), [library, filter, query]);
+  const counts = useMemo(() => {
+    const ts = library?.tracks ?? [];
+    return {
+      all: ts.length,
+      process: ts.filter((t) => needOf(t) === "process").length,
+      pending: ts.filter((t) => needOf(t) === "pending").length,
+      ready: ts.filter((t) => needOf(t) === "ready" && !t.skip).length,
+      problems: ts.filter(hasProblem).length,
+    };
+  }, [library]);
+  const selectedTracks = useMemo(() => (library ? library.tracks.filter((t) => selected.has(t.id)) : []), [library, selected]);
+  /** What the toolbar's actions work on: the selection, or everything shown. */
+  const scope = selectedTracks.length > 0 ? selectedTracks : visible;
+  const scopeLabel = selectedTracks.length > 0 ? `the ${selectedTracks.length} selected tracks` : `the ${visible.length} tracks shown`;
+
+  const replace = useCallback((ts: TrackItem[]) => {
+    const by = new Map(ts.map((t) => [t.id, t]));
+    setLibrary((lib) => (lib ? { ...lib, tracks: lib.tracks.map((t) => by.get(t.id) ?? t) } : lib));
+  }, []);
+
+  const run = useCallback(async (label: string, f: () => Promise<unknown>, done?: { title: string; detail?: string }) => {
+    setBusy(label);
+    setError(null);
+    try {
+      await f();
+      if (done) toast("success", done.title, { detail: done.detail });
+    } catch (e) {
+      toast("error", `${label} didn’t finish`, { detail: String(e) });
+    } finally {
+      setBusy(null);
+      setProgress(null);
+    }
+  }, []);
+
+  // ---- Actions ----
+  const analyze = () => run(TASK.analyze, () => api.analyze(scope.map((t) => t.id)), { title: `Analyzed ${n(scope.length, "track")}`, detail: "Tempo, beat grid and key are ready to apply." });
+  const lookup = () => run(TASK.lookup, () => api.lookup(scope.map((t) => t.id)), { title: `Looked up ${n(scope.length, "track")}`, detail: "Suggestions are shown in orange. Check them before you apply." });
+  const ai = () => {
+    const prov = settings?.settings.aiProvider ?? "apple";
+    const needsKey: Record<string, string> = { claude: "anthropicApiKey", openai: "openaiApiKey", gemini: "geminiApiKey", mistral: "mistralApiKey" };
+    if (needsKey[prov] && !settings?.secrets.includes(needsKey[prov] as never)) return void api.openSettings("ai");
+    run(TASK.ai, async () => replace(await api.aiNames(scope.map((t) => t.id))), { title: `Cleaned up ${n(scope.length, "name")}` });
+  };
+  const saveTrack = (t: TrackItem, proposed: Tags, skip: boolean) => api.updateTrack(t.id, proposed, skip).then((t) => replace([t]), (e) => toast("error", "Couldn’t save the change", { detail: String(e) }));
+  const bulk = (ids: string[], field: keyof Tags | "skip", value: unknown) => api.updateTracks(ids, field, value).then((ts) => {
+      replace(ts);
+      flashIds(ids);
+      toast("success", `Changed ${n(ids.length, "track")}`);
+    }, (e) => toast("error", "Couldn’t save the change", { detail: String(e) }));
+  const revert = (id: string) => api.revertTrack(id).then((t) => {
+      replace([t]);
+      toast("info", "Changes undone", { detail: t.current.title ?? undefined });
+    });
+  const applyCandidate = (id: string, index: number, withArt: boolean) => run("Applying match", async () => {
+      replace([await api.applyCandidate(id, index, withArt)]);
+      flashIds([id]);
+    });
+  const chooseArt = async (id: string) => {
+    const f = await open({ title: "Choose a cover", filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }] });
+    if (typeof f === "string") run("Loading cover", async () => replace([await api.setArtwork(id, f)]));
+  };
+  const artUrl = (id: string, url: string) => run("Loading cover", async () => replace([await api.setArtwork(id, url)]));
+  const artData = (id: string, bytes: Uint8Array) => run("Loading cover", async () => replace([await api.setArtworkData(id, bytes)]));
+  const clearArt = (id: string) => api.clearArtwork(id).then((t) => replace([t]));
+  const reveal = (path: string) => revealItemInDir(path).catch((e) => toast("error", "Couldn’t show the file", { detail: String(e) }));
+
+
+  const importPlaylist = async (url: string) => {
+    const pl = await api.importPlaylist(url);
+    setLibrary(await api.getLibrary());
+    setFilter({ kind: "playlist", id: pl.id });
+    toast("success", `Imported “${pl.name}”`, { detail: pl.missing.length ? `${n(pl.trackIds.length, "track")} matched, ${pl.missing.length} not on this stick.` : `All ${n(pl.trackIds.length, "track")} matched.` });
+    return pl;
+  };
+  const removePlaylist = async (id: string) => {
+    const name = library?.playlists.find((p) => p.id === id)?.name;
+    await api.removePlaylist(id);
+    toast("info", `Removed “${name ?? "playlist"}”`);
+    setLibrary(await api.getLibrary());
+    if (filter.kind === "playlist" && filter.id === id) setFilter({ kind: "all" });
+  };
+
+  const apply = async () => {
+    setApplying({ running: true, report: null, error: null });
+    try {
+      const report = await api.applyChanges();
+      setLibrary(await api.getLibrary());
+      setApplying({ running: false, report, error: null });
+      if (report.errors.length) toast("error", `Done, with ${n(report.errors.length, "problem")}`, { detail: "See the list in the Apply window." });
+      else toast("success", "The stick is ready", { detail: `${n(report.tracks, "track")} prepared. Eject it before you pull it out.` });
+    } catch (e) {
+      setApplying({ running: false, report: null, error: String(e) });
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  // ---- Updates ----
+  const checkUpdates = useCallback(async (quiet: boolean) => {
+    try {
+      const u = await check();
+      if (u) {
+        pendingUpdate.current = u;
+        setUpdate({ version: u.version, notes: u.body, downloading: false, done: 0, total: 0 });
+      } else if (!quiet) {
+        setUpdate(null);
+        toast("success", "You’re up to date", { detail: `Deckprep ${settings?.version ?? ""} is the latest version.` });
+      }
+    } catch (e) {
+      if (!quiet) toast("error", "Couldn’t check for updates", { detail: String(e) });
+    }
+  }, [settings?.version]);
+  useEffect(() => {
+    const un = listen("check-updates", () => checkUpdates(false));
+    return () => {
+      un.then((f) => f());
+    };
+  }, [checkUpdates]);
+  const settingsLoaded = settings !== null;
+  const autoCheck = settings?.settings.checkUpdates ?? false;
+  useEffect(() => {
+    if (settingsLoaded && autoCheck) checkUpdates(true);
+    // Once, when the settings first arrive.
+  }, [settingsLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const installUpdate = async () => {
+    const u = pendingUpdate.current;
+    if (!u) return;
+    setUpdate((s) => (s ? { ...s, downloading: true } : s));
+    try {
+      await u.downloadAndInstall((ev) => {
+        if (ev.event === "Started") setUpdate((s) => (s ? { ...s, total: ev.data.contentLength ?? 0 } : s));
+        if (ev.event === "Progress") setUpdate((s) => (s ? { ...s, done: s.done + ev.data.chunkLength } : s));
+      });
+      await relaunch();
+    } catch (e) {
+      setUpdate((s) => (s ? { ...s, error: String(e) } : s));
+    }
+  };
+
+  // ---- macOS menu (actions read the latest state through a ref) ----
+  const actions = useRef<MenuActions | null>(null);
+  actions.current = {
+    settings: () => api.openSettings(),
+    openFolder,
+    importPlaylist: () => library && setImporting(true),
+    apply: () => library && setApplying({ running: false, report: null, error: null }),
+    analyze: () => library && analyze(),
+    lookup: () => library && lookup(),
+    checkUpdates: () => checkUpdates(false),
+    help: (topic?: string) => api.openHelp(topic),
+    view: (v) => setView(v),
+    inspector: () => library && toggleInspector(),
+    find: () => library && (native ? api.nativeToolbar({ focusSearch: true }) : document.querySelector<HTMLInputElement>(".toolbar input[type=search]")?.focus()),
+    back: () => go(-1),
+    forward: () => go(1),
+  };
+  useEffect(() => {
+    if (platform !== "macos") return;
+    const call = (k: Exclude<keyof MenuActions, "help" | "view">) => () => actions.current?.[k]();
+    installMacMenu({
+      settings: call("settings"),
+      openFolder: call("openFolder"),
+      importPlaylist: call("importPlaylist"),
+      apply: call("apply"),
+      analyze: call("analyze"),
+      lookup: call("lookup"),
+      checkUpdates: call("checkUpdates"),
+      help: (topic?: string) => actions.current?.help(topic),
+      view: (v) => actions.current?.view(v),
+      find: call("find"),
+      inspector: call("inspector"),
+      back: call("back"),
+      forward: call("forward"),
+    }).catch(console.error);
+  }, [platform]);
+  // Ctrl+, and Ctrl+O on Windows and Linux.
+  useEffect(() => {
+    if (platform === "macos") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === ",") api.openSettings();
+      if (e.key === "F1") api.openHelp();
+      if (e.ctrlKey && e.key === "o") {
+        e.preventDefault();
+        openFolder();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [platform, openFolder]);
+
+  const playlist = filter.kind === "playlist" ? library?.playlists.find((p) => p.id === filter.id) : undefined;
+  const title = playlist?.name ?? (filter.kind === "folder" ? filter.path.split("/").pop() : FILTER_TITLE[filter.kind]) ?? "";
+  const subtitle = library ? `${library.name} · ${visible.length} tracks${counts.process ? ` · ${counts.process} need processing` : ""}` : "";
+  // ---- macOS: the native toolbar shows this window's state and sends its clicks here ----
+  const toolbarActions = useRef<Record<string, (v?: string) => void>>({});
+  toolbarActions.current = {
+    analyze,
+    lookup,
+    ai,
+    settings: () => api.openSettings(),
+    apply: () => setApplying({ running: false, report: null, error: null }),
+    view: (v) => v && setView(v as ViewMode),
+    group: (g) => g && setGroup(g as GroupBy),
+    search: (q) => setQuery(q ?? ""),
+    inspector: toggleInspector,
+    back: () => go(-1),
+    forward: () => go(1),
+  };
+  // The native toolbar's height (it changes with Icon and Text), so the web content starts below it.
+  useEffect(() => {
+    if (!native) return;
+    const un = listen<{ toolbarHeight: number; sizeMode: number }>("chrome", (e) => {
+      document.documentElement.style.setProperty("--native-toolbar-height", `${e.payload.toolbarHeight}px`);
+      // The system's sidebar size (small, medium, large), which Finder's sidebar and lists follow.
+      document.documentElement.dataset.size = ["small", "medium", "large"][e.payload.sizeMode - 1] ?? "medium";
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [native]);
+  useEffect(() => {
+    if (!native) return;
+    const un = listen<{ id: string; value?: string }>("toolbar", (e) => toolbarActions.current[e.payload.id]?.(e.payload.value));
+    return () => {
+      un.then((f) => f());
+    };
+  }, [native]);
+  const applyCountNow = library ? library.tracks.filter((t) => !t.skip && needOf(t) !== "ready").length : 0;
+  useEffect(() => {
+    if (!native) return;
+    const canAct = !!library && scope.length > 0 && !busy;
+    api
+      .nativeToolbar({
+        visible: !!library,
+        canBack: hist.current.pos > 0,
+        canForward: hist.current.pos < hist.current.list.length - 1,
+        sidebarWidth: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-width")) || 220,
+        title,
+        subtitle: busy ?? status ?? subtitle,
+        canAct,
+        tips: [`Detect BPM, key and beat grid for ${scopeLabel}`, `Find details and covers for ${scopeLabel}`, `Let the AI clean up messy names for ${scopeLabel}`],
+        view,
+        group,
+        query,
+        applyTitle: applyCountNow > 0 ? `Apply ${applyCountNow}` : "Up to Date",
+        applyEnabled: canAct && applyCountNow > 0,
+      })
+      .catch(() => {});
+  }, [native, library, scope.length, scopeLabel, busy, view, group, query, applyCountNow, title, subtitle, status, filter]);
+  // Stop playing when the stick closes.
+  useEffect(() => {
+    if (!library) player.stop();
+  }, [library]);
+
+  // ---- Render ----
+  const s = settings?.settings;
+  const applyCount = library ? library.tracks.filter((t) => !t.skip && needOf(t) !== "ready").length : 0;
+  const busyLabel = busy && progress && progress.total > 1 && progress.done < progress.total ? `${busy} ${progress.done} of ${progress.total}` : busy;
+
+  return (
+    <div className={library ? "app" : "app app--welcome"}>
+      {!library ? (
+        <Welcome platform={platform} volumes={volumes} recent={s?.recent ?? []} busy={!!busy} error={error} onOpen={openLibrary} onOpenFolder={openFolder} />
+      ) : (
+        <>
+          <Sidebar
+            volumes={volumes}
+            library={library}
+            filter={filter}
+            counts={counts}
+            onFilter={(f) => {
+              setFilter(f);
+              setSelected(new Set());
+            }}
+            onOpen={openLibrary}
+            onOpenFolder={openFolder}
+            onImport={() => setImporting(true)}
+            onRemovePlaylist={removePlaylist}
+          />
+          <main className="main">
+            {update && <UpdateBanner u={update} onInstall={installUpdate} onDismiss={() => setUpdate(null)} />}
+            <Toolbar
+              native={native}
+              view={view}
+              onView={setView}
+              group={group}
+              onGroup={setGroup}
+              title={title}
+              subtitle={subtitle}
+              query={query}
+              onQuery={setQuery}
+              busy={busyLabel}
+              scope={scopeLabel}
+              applyCount={applyCount}
+              canAct={scope.length > 0}
+              onAnalyze={analyze}
+              onLookup={lookup}
+              onAi={ai}
+              onSettings={() => api.openSettings()}
+              onApply={() => setApplying({ running: false, report: null, error: null })}
+            />
+            <div className={inspectorShown ? "workspace" : "workspace workspace--wide"}>
+              <div className="workspace__list">
+              {(() => {
+                const props = {
+                  tracks: visible,
+                  selected,
+                  anchor,
+                  group,
+                  notation: s?.keyNotation ?? "camelot",
+                  empty: query ? "No tracks match your search." : filter.kind === "process" ? "Nothing left to process." : "No tracks here.",
+                  onSelect: (ids: Set<string>, a?: string) => {
+                    setSelected(ids);
+                    if (a !== undefined) setAnchor(a);
+                  },
+                };
+                if (view === "icons") return <TrackGrid {...props} />;
+                if (view === "columns") return <TrackColumns {...props} />;
+                if (view === "gallery") return <TrackGallery {...props} />;
+                return <TrackTable {...props} flash={flash} />;
+              })()}
+              <PlayerBar queue={visible} />
+              {native && library && (
+                <PathBar
+                  root={library.name}
+                  path={selectedTracks.length === 1 ? `${folderOf(selectedTracks[0])}/${selectedTracks[0].fileName}` : filter.kind === "folder" ? filter.path : ""}
+                  onFolder={(path) => setFilter({ kind: "folder", path })}
+                />
+              )}
+              </div>
+              {inspectorShown && <Inspector
+                tracks={selectedTracks}
+                notation={s?.keyNotation ?? "camelot"}
+                busy={!!busy}
+                onSave={saveTrack}
+                onBulk={bulk}
+                onRevert={revert}
+                onCandidate={applyCandidate}
+                onChooseArt={chooseArt}
+                onArtData={artData}
+                onArtUrl={artUrl}
+                onClearArt={clearArt}
+                onReveal={reveal}
+              />}
+            </div>
+            {progress && busy && (
+              <footer className="statusbar" role="status">
+                <ProgressBar value={progress.done} max={progress.total} />
+                <span className="cell__text">{progress.current}</span>
+              </footer>
+            )}
+          </main>
+        </>
+      )}
+
+      <Toasts />
+      {dragging && <DropZone />}
+      {importing && <ImportDialog onImport={importPlaylist} onClose={() => setImporting(false)} />}
+      {applying && library && s && (
+        <ApplyDialog
+          library={library}
+          settings={s}
+          platform={platform}
+          progress={progress}
+          report={applying.report}
+          error={applying.error}
+          running={applying.running}
+          onApply={apply}
+          onClose={() => setApplying(null)}
+          onReveal={reveal}
+        />
+      )}
+    </div>
+  );
+}

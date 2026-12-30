@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/cdj-export", "crates/deckprep-core", "src-tauri"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+# Audio decoding and analysis are far too slow unoptimised; keep dev builds usable.
+[profile.dev.package."*"]
+opt-level = 3

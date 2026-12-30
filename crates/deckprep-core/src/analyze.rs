@@ -1,0 +1,107 @@
+//! Audio analysis: tempo, beat grid, key, loudness and waveforms, from one
+//! decode of the file. Waveforms are cached so exporting doesn't decode
+//! again.
+
+use crate::model::Analysis;
+use cdj_export::anlz::Waves;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Options {
+    pub min_bpm: f64,
+    pub max_bpm: f64,
+    /// Snap a BPM within 0.03 of a whole number to it, as most electronic
+    /// music is produced on a whole-number tempo. (Further off and the grid
+    /// would drift audibly by the end of a long track.)
+    pub round_bpm: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { min_bpm: 85.0, max_bpm: 175.0, round_bpm: true }
+    }
+}
+
+/// Where the waveforms of a file are cached: named after its name (without
+/// extension, so fixing one keeps the cache), size and modification time,
+/// so an edited file gets analysed afresh.
+pub fn waves_cache_path(cache: &Path, file: &Path) -> PathBuf {
+    let meta = std::fs::metadata(file).ok();
+    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let key = format!("{stem}|{size}|{mtime}");
+    cache.join("waves").join(format!("{}.bin", sha1_smol::Sha1::from(key).digest()))
+}
+
+fn save_waves(path: &Path, w: &Waves) -> std::io::Result<()> {
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let mut out = vec![];
+    for part in [&w.preview, &w.tiny, &w.detail] {
+        out.extend((part.len() as u32).to_le_bytes());
+        out.extend(part.iter());
+    }
+    std::fs::write(path, out)
+}
+
+pub fn load_waves(path: &Path) -> Option<Waves> {
+    let b = std::fs::read(path).ok()?;
+    let mut parts = vec![];
+    let mut p = 0usize;
+    for _ in 0..3 {
+        let n = u32::from_le_bytes(b.get(p..p + 4)?.try_into().ok()?) as usize;
+        parts.push(b.get(p + 4..p + 4 + n)?.to_vec());
+        p += 4 + n;
+    }
+    let detail = parts.pop()?;
+    let tiny = parts.pop()?;
+    let preview = parts.pop()?;
+    Some(Waves { preview, tiny, detail })
+}
+
+/// Snaps 123.98 to 124, leaves 123.9 alone.
+fn round_bpm(bpm: f64) -> f64 {
+    let r = bpm.round();
+    if (bpm - r).abs() <= 0.03 { r } else { (bpm * 100.0).round() / 100.0 }
+}
+
+/// Decodes and analyses one file, and caches its waveforms in `cache`.
+pub fn analyze(path: &Path, cache: &Path, opts: Options) -> Result<Analysis, String> {
+    let track = beatgrid::decode::decode_file(path, beatgrid::analysis::RATE).map_err(|e| format!("Couldn't decode: {}", e.0))?;
+    let range = beatgrid::TempoRange { min: opts.min_bpm, max: opts.max_bpm };
+    let a = beatgrid::analysis::analyze(&track, range);
+    let rate = track.sample_rate;
+    let mono: Vec<f32> = track.left.iter().zip(track.right.iter()).map(|(l, r)| (l + r) * 0.5).collect();
+    let duration = mono.len() as f64 / rate;
+    if let Some(w) = cdj_export::wave::compute_from_samples(&mono, rate as u32) {
+        save_waves(&waves_cache_path(cache, path), &w).map_err(|e| e.to_string())?;
+    }
+    let bpm = if a.bpm > 0.0 && opts.round_bpm { round_bpm(a.bpm) } else { (a.bpm * 100.0).round() / 100.0 };
+    // A rounded tempo moves later beats; keep the first downbeat where it was.
+    Ok(Analysis {
+        bpm,
+        grid_start: a.grid_start,
+        key: a.key,
+        beat_confidence: a.beat_confidence,
+        key_confidence: a.key_confidence,
+        lufs: a.lufs,
+        energy: a.energy,
+        duration,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rounding() {
+        assert_eq!(super::round_bpm(123.98), 124.0);
+        assert_eq!(super::round_bpm(123.9), 123.9);
+        assert_eq!(super::round_bpm(127.0249), 127.0);
+        assert_eq!(super::round_bpm(127.04), 127.04);
+    }
+}

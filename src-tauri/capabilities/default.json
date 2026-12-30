@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": [
+    "main",
+    "settings",
+    "help"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "opener:default",
+    "opener:allow-reveal-item-in-dir",
+    "dialog:default",
+    "os:default",
+    "process:default",
+    "updater:default",
+    "core:window:allow-set-title",
+    "core:window:allow-set-size",
+    "core:window:allow-close",
+    "core:app:allow-default-window-icon",
+    "core:app:allow-version"
+  ]
+}

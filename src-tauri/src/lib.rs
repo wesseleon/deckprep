@@ -1,0 +1,810 @@
+//! The desktop app: holds the open library and runs the engine for the UI.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+mod native;
+mod settings;
+mod volumes;
+
+use deckprep_core::model::{Playlist, Tags, TrackItem};
+use deckprep_core::{ai, analyze, artwork, export, metadata, scan};
+use rayon::prelude::*;
+use serde::Serialize;
+use settings::Settings;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+#[derive(Default)]
+struct Library {
+    root: Option<PathBuf>,
+    tracks: Vec<TrackItem>,
+    playlists: Vec<Playlist>,
+}
+
+struct AppState {
+    library: Mutex<Library>,
+    settings: Mutex<Settings>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct LibraryView {
+    root: Option<String>,
+    name: String,
+    has_export: bool,
+    tracks: Vec<TrackItem>,
+    playlists: Vec<Playlist>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ProgressEvent {
+    task: String,
+    done: usize,
+    total: usize,
+    current: String,
+}
+
+fn progress(app: &AppHandle, task: &str, done: usize, total: usize, current: &str) {
+    let _ = app.emit("progress", ProgressEvent { task: task.into(), done, total, current: current.into() });
+}
+
+fn view(lib: &Library) -> LibraryView {
+    let root = lib.root.as_ref();
+    LibraryView {
+        root: root.map(|r| r.to_string_lossy().to_string()),
+        name: root
+            .and_then(|r| r.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| root.map(|r| r.to_string_lossy().to_string()).unwrap_or_default()),
+        has_export: root.map(|r| r.join("PIONEER/rekordbox/export.pdb").exists()).unwrap_or(false),
+        tracks: lib.tracks.clone(),
+        playlists: lib.playlists.clone(),
+    }
+}
+
+/// Sends changed tracks to the UI.
+fn emit_tracks(app: &AppHandle, tracks: Vec<TrackItem>) {
+    if !tracks.is_empty() {
+        let _ = app.emit("tracks-updated", tracks);
+    }
+}
+
+fn with_track<R>(state: &AppState, id: &str, f: impl FnOnce(&mut TrackItem) -> R) -> Result<R, String> {
+    let mut lib = state.library.lock().unwrap();
+    let t = lib.tracks.iter_mut().find(|t| t.id == id).ok_or("That track isn't in the library any more")?;
+    Ok(f(t))
+}
+
+// ---------- Settings ----------
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SettingsView {
+    settings: Settings,
+    /// Which secrets are stored (never their values).
+    secrets: Vec<String>,
+    version: String,
+    glass_supported: bool,
+}
+
+/// Tells every window, and the native Settings window on macOS, that settings changed.
+fn settings_changed(app: &AppHandle) {
+    let v = settings_view(app);
+    let _ = app.emit("settings-changed", v.clone());
+    #[cfg(target_os = "macos")]
+    {
+        let json = native_view(app, &v);
+        let _ = app.run_on_main_thread(move || native::settings_update(&json));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn native_view(app: &AppHandle, v: &SettingsView) -> serde_json::Value {
+    let mut json = serde_json::to_value(v).unwrap_or_default();
+    json["cacheSize"] = cache_size().into();
+    let _ = app;
+    json
+}
+
+fn settings_view(app: &AppHandle) -> SettingsView {
+    let s = app.state::<AppState>().settings.lock().unwrap().clone();
+    let secrets = settings::SECRETS.iter().filter(|n| !settings::secret(n).is_empty()).map(|n| n.to_string()).collect();
+    SettingsView { settings: s, secrets, version: app.package_info().version.to_string(), glass_supported: GLASS_SUPPORTED.load(Ordering::Relaxed) }
+}
+
+/// Whether this Mac has Liquid Glass (macOS 26 and newer).
+static GLASS_SUPPORTED: AtomicBool = AtomicBool::new(false);
+
+/// The main window's backdrop: Liquid Glass, or the classic sidebar material.
+fn apply_material(window: &tauri::WebviewWindow, glass: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use window_vibrancy::*;
+        let _ = clear_liquid_glass(window);
+        let _ = clear_vibrancy(window);
+        // Liquid Glass is there on macOS 26+; the toggle needs it.
+        if apply_liquid_glass(window, LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular)).is_ok() {
+            GLASS_SUPPORTED.store(true, Ordering::Relaxed);
+            let _ = clear_liquid_glass(window);
+        }
+        // As in Finder: the sidebar material behind the window (the content column paints itself solid),
+        // so the desktop shows through the sidebar. Off means a solid window.
+        if glass {
+            let _ = apply_vibrancy(window, NSVisualEffectMaterial::Sidebar, Some(NSVisualEffectState::FollowsWindowActiveState), None);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    let _ = window_vibrancy::apply_mica(window, None);
+    #[cfg(target_os = "linux")]
+    let _ = (window, glass);
+}
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> SettingsView {
+    settings_view(&app)
+}
+
+/// Saves settings from the Settings window and tells every window: the main
+/// window shows the new theme and which files the output format converts.
+#[tauri::command]
+fn save_settings(app: AppHandle, settings: Settings) -> Result<LibraryView, String> {
+    settings::save(&settings)?;
+    let state = app.state::<AppState>();
+    let output = settings.output;
+    let glass_changed = state.settings.lock().unwrap().glass != settings.glass;
+    if glass_changed {
+        for (_, w) in app.webview_windows() {
+            let glass = settings.glass;
+            let w2 = w.clone();
+            let _ = w.run_on_main_thread(move || apply_material(&w2, glass));
+        }
+    }
+    *state.settings.lock().unwrap() = settings;
+    let v = {
+        let mut lib = state.library.lock().unwrap();
+        export::mark_conversions(&mut lib.tracks, &output);
+        view(&lib)
+    };
+    settings_changed(&app);
+    if v.root.is_some() {
+        let _ = app.emit("library-changed", v.clone());
+    }
+    Ok(v)
+}
+
+#[tauri::command]
+fn set_secret(app: AppHandle, name: String, value: String) -> Result<(), String> {
+    settings::set_secret(&name, &value)?;
+    settings_changed(&app);
+    Ok(())
+}
+
+fn ai_provider(app: &AppHandle) -> ai::Provider {
+    let s = app.state::<AppState>().settings.lock().unwrap().clone();
+    let base_url = match s.ai_provider.as_str() {
+        "openai" => "https://api.openai.com/v1".to_string(),
+        "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
+        "mistral" => "https://api.mistral.ai/v1".to_string(),
+        _ => s.ai_base_url.clone(),
+    };
+    ai::Provider {
+        api_key: settings::ai_secret(&s.ai_provider).map(settings::secret).unwrap_or_default(),
+        kind: s.ai_provider,
+        model: s.ai_model,
+        base_url,
+    }
+}
+
+/// Names files with the AI chosen in Settings, including the one built into the system.
+async fn guess_names(p: &ai::Provider, items: &[ai::Item]) -> Result<Vec<ai::Guess>, String> {
+    if p.kind == "apple" {
+        #[cfg(target_os = "macos")]
+        {
+            let status = native::apple_ai_status();
+            if !status.is_empty() {
+                return Err(status);
+            }
+            // The on-device model has a small context: a few files at a time.
+            let mut out = vec![];
+            for (n, chunk) in items.chunks(8).enumerate() {
+                let reply = native::apple_ai_ask(&ai::prompt_for(n * 8, chunk)).await?;
+                out.extend(ai::parse_reply(&reply)?);
+            }
+            return Ok(out);
+        }
+        #[cfg(not(target_os = "macos"))]
+        return Err("Apple Intelligence is only on macOS".into());
+    }
+    ai::guess(p, items).await
+}
+
+/// Checks the AI set up in Settings by naming one made-up file.
+#[tauri::command]
+async fn test_ai(app: AppHandle) -> Result<String, String> {
+    let p = ai_provider(&app);
+    let item = ai::Item { file_name: "01_daft_punk-around_the_world_(radio_edit)_320.mp3".into(), folder: String::new(), artist: String::new(), title: String::new() };
+    let g = guess_names(&p, &[item]).await?;
+    let g = g.first().ok_or("No answer")?;
+    Ok(format!("{} – {}{}", g.artist, g.title, if g.mix.is_empty() { String::new() } else { format!(" ({})", g.mix) }))
+}
+
+/// Opens the Settings window (or brings it forward) at a pane.
+#[tauri::command]
+fn open_settings(app: AppHandle, pane: Option<String>) -> Result<(), String> {
+    let pane = pane.unwrap_or_else(|| "general".into());
+    #[cfg(target_os = "macos")]
+    {
+        let json = native_view(&app, &settings_view(&app));
+        return app.run_on_main_thread(move || native::settings_show(&json, &pane)).map_err(|e| e.to_string());
+    }
+    #[allow(unreachable_code)]
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = app.emit_to("settings", "settings-pane", pane);
+        let _ = w.unminimize();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let url = tauri::WebviewUrl::App(format!("index.html#settings/{pane}").into());
+    let b = tauri::WebviewWindowBuilder::new(&app, "settings", url)
+        .title("Settings")
+        .inner_size(660.0, 520.0)
+        .min_inner_size(560.0, 320.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .center();
+    // macOS: the toolbar of panes sits in the title bar, as in system apps.
+    #[cfg(target_os = "macos")]
+    let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).transparent(true);
+    #[cfg(target_os = "windows")]
+    let b = b.transparent(true);
+    let w = b.build().map_err(|e| e.to_string())?;
+    let glass = app.state::<AppState>().settings.lock().unwrap().glass;
+    apply_material(&w, glass);
+    Ok(())
+}
+
+/// System icons for the web view: SF Symbols on macOS, the icon theme's symbolic icons on Linux.
+/// Windows uses the Segoe Fluent Icons font instead, so it gets nothing here.
+#[tauri::command]
+fn system_icons(names: Vec<String>, points: f64, weight: i32) -> std::collections::HashMap<String, String> {
+    #[cfg(target_os = "macos")]
+    return native::symbols(&names, points, weight);
+    #[cfg(target_os = "linux")]
+    return volumes::theme_icons(&names);
+    #[allow(unreachable_code)]
+    {
+        let _ = (names, points, weight);
+        Default::default()
+    }
+}
+
+/// The main window's native toolbar (macOS): what it shows and whether its buttons work.
+#[tauri::command]
+fn native_toolbar(app: AppHandle, state: serde_json::Value) {
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(move || native::toolbar_update(&state));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, state);
+}
+
+/// What the native Settings window and toolbar ask for.
+#[cfg(target_os = "macos")]
+fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
+    match kind {
+        "settings" => {
+            if let Ok(s) = serde_json::from_value::<Settings>(v) {
+                let _ = save_settings(app.clone(), s);
+            }
+        }
+        "secret" => {
+            let name = v["name"].as_str().unwrap_or_default().to_string();
+            let value = v["value"].as_str().unwrap_or_default().to_string();
+            let _ = set_secret(app.clone(), name, value);
+        }
+        "toolbar" | "chrome" => {
+            let _ = app.emit_to("main", kind, v);
+        }
+        "action" => match v["id"].as_str().unwrap_or_default() {
+            "forgetSecrets" => {
+                let _ = forget_secrets(app.clone());
+            }
+            "clearCache" => {
+                let _ = clear_cache();
+                settings_changed(app);
+            }
+            "checkUpdates" => {
+                let _ = app.emit_to("main", "check-updates", ());
+            }
+            "privacyHelp" => {
+                let _ = open_help(app.clone(), Some("privacy".into()));
+            }
+            "testAi" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    let (kind, title, text) = match test_ai(app.clone()).await {
+                        Ok(names) => (MessageDialogKind::Info, "The AI is connected", format!("It named a test file: {names}")),
+                        Err(e) => (MessageDialogKind::Error, "The AI didn’t answer", e),
+                    };
+                    app.dialog().message(text).title(title).kind(kind).show(|_| {});
+                });
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+fn ensure_online(app: &AppHandle) -> Result<(), String> {
+    if app.state::<AppState>().settings.lock().unwrap().online {
+        Ok(())
+    } else {
+        Err("Online lookups are off. Turn them on in Settings → Privacy.".into())
+    }
+}
+
+/// Privacy: forget every saved key and password.
+#[tauri::command]
+fn forget_secrets(app: AppHandle) -> Result<(), String> {
+    for n in settings::SECRETS {
+        settings::set_secret(n, "")?;
+    }
+    settings_changed(&app);
+    Ok(())
+}
+
+/// Privacy: empty the cover and lookup cache. Returns the bytes freed.
+#[tauri::command]
+fn clear_cache() -> Result<u64, String> {
+    let dir = settings::cache_dir();
+    let size = dir_size(&dir);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    Ok(size)
+}
+
+#[tauri::command]
+fn cache_size() -> u64 {
+    dir_size(&settings::cache_dir())
+}
+
+fn dir_size(p: &std::path::Path) -> u64 {
+    std::fs::read_dir(p)
+        .map(|rd| rd.flatten().map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        }).sum())
+        .unwrap_or(0)
+}
+
+/// Opens the Help window at a topic.
+#[tauri::command]
+fn open_help(app: AppHandle, topic: Option<String>) -> Result<(), String> {
+    let topic = topic.unwrap_or_else(|| "start".into());
+    if let Some(w) = app.get_webview_window("help") {
+        let _ = app.emit_to("help", "help-topic", topic);
+        let _ = w.unminimize();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let url = tauri::WebviewUrl::App(format!("index.html#help/{topic}").into());
+    let b = tauri::WebviewWindowBuilder::new(&app, "help", url)
+        .title("Deckprep Help")
+        .inner_size(820.0, 600.0)
+        .min_inner_size(640.0, 420.0)
+        .center();
+    #[cfg(target_os = "macos")]
+    let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(18.0, 27.0)).transparent(true);
+    #[cfg(target_os = "windows")]
+    let b = b.transparent(true);
+    let w = b.build().map_err(|e| e.to_string())?;
+    let glass = app.state::<AppState>().settings.lock().unwrap().glass;
+    apply_material(&w, glass);
+    Ok(())
+}
+
+#[tauri::command]
+fn list_volumes() -> Vec<volumes::Volume> {
+    volumes::list()
+}
+
+// ---------- Library ----------
+
+#[tauri::command]
+async fn open_library(app: AppHandle, path: String) -> Result<LibraryView, String> {
+    let root = PathBuf::from(&path);
+    let cache = settings::cache_dir();
+    let app2 = app.clone();
+    let scan = tauri::async_runtime::spawn_blocking(move || scan::scan(&root, &cache, &|d, t| progress(&app2, "scan", d, t, "")))
+        .await
+        .map_err(|e| e.to_string())??;
+    let state = app.state::<AppState>();
+    {
+        let mut s = state.settings.lock().unwrap();
+        s.recent.retain(|r| r != &path);
+        s.recent.insert(0, path.clone());
+        s.recent.truncate(8);
+        let _ = settings::save(&s);
+    }
+    let mut lib = state.library.lock().unwrap();
+    // The stick's own playlists, for the sidebar.
+    let mut playlists: Vec<Playlist> = vec![];
+    if let Some(e) = &scan.existing {
+        let path_of: std::collections::HashMap<u32, String> = scan.tracks.iter().filter_map(|t| t.pdb_id.map(|i| (i, t.id.clone()))).collect();
+        for n in e.nodes.iter().filter(|n| !n.is_folder) {
+            let ids = e
+                .entries
+                .iter()
+                .find(|(p, _)| *p == n.id)
+                .map(|(_, ts)| ts.iter().filter_map(|t| path_of.get(t).cloned()).collect())
+                .unwrap_or_default();
+            playlists.push(Playlist { id: format!("stick:{}", n.id), name: n.name.clone(), source: "stick".into(), url: None, track_ids: ids, missing: vec![] });
+        }
+    }
+    // Keep imported playlists when the same library is reopened.
+    let same = lib.root.as_ref() == Some(&scan.root);
+    if same {
+        playlists.extend(lib.playlists.iter().filter(|p| p.source != "stick").cloned());
+    }
+    let mut tracks = scan.tracks;
+    export::mark_conversions(&mut tracks, &state.settings.lock().unwrap().output);
+    *lib = Library { root: Some(scan.root), tracks, playlists };
+    Ok(view(&lib))
+}
+
+#[tauri::command]
+fn get_library(state: State<AppState>) -> LibraryView {
+    view(&state.library.lock().unwrap())
+}
+
+#[tauri::command]
+fn update_track(state: State<AppState>, id: String, proposed: Tags, skip: bool) -> Result<TrackItem, String> {
+    with_track(&state, &id, |t| {
+        t.proposed = proposed;
+        t.skip = skip;
+        t.clone()
+    })
+}
+
+/// Sets one field on several tracks at once (genre for a whole folder, say).
+#[tauri::command]
+fn update_tracks(state: State<AppState>, ids: Vec<String>, field: String, value: serde_json::Value) -> Result<Vec<TrackItem>, String> {
+    let mut lib = state.library.lock().unwrap();
+    let mut out = vec![];
+    for t in lib.tracks.iter_mut().filter(|t| ids.contains(&t.id)) {
+        if field == "skip" {
+            t.skip = value.as_bool().unwrap_or(false);
+        } else {
+            let mut v = serde_json::to_value(&t.proposed).unwrap();
+            v[field.as_str()] = value.clone();
+            t.proposed = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        }
+        out.push(t.clone());
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn revert_track(state: State<AppState>, id: String) -> Result<TrackItem, String> {
+    with_track(&state, &id, |t| {
+        t.proposed = t.current.clone();
+        t.proposed_art = None;
+        t.clone()
+    })
+}
+
+#[tauri::command]
+async fn analyze_tracks(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let opts = state.settings.lock().unwrap().analysis_options();
+    let work: Vec<(String, String)> =
+        state.library.lock().unwrap().tracks.iter().filter(|t| ids.contains(&t.id)).map(|t| (t.id.clone(), t.path.clone())).collect();
+    let cache = settings::cache_dir();
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let total = work.len();
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        work.par_iter().for_each(|(id, path)| {
+            let result = analyze::analyze(std::path::Path::new(path), &cache, opts);
+            let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let state = app2.state::<AppState>();
+            let updated = with_track(&state, id, |t| {
+                match result {
+                    Ok(a) => {
+                        // Tempo and key from the analysis, unless the user or the stick set them.
+                        if t.proposed.bpm.is_none() {
+                            t.proposed.bpm = Some(a.bpm).filter(|b| *b > 0.0);
+                        }
+                        if t.proposed.key.is_empty() && !a.key.is_empty() {
+                            t.proposed.key = a.key.clone();
+                        }
+                        t.analysis = Some(a);
+                        t.error = None;
+                    }
+                    Err(e) => t.error = Some(e),
+                }
+                t.clone()
+            });
+            if let Ok(t) = updated {
+                progress(&app2, "analyze", n, total, &t.file_name);
+                emit_tracks(&app2, vec![t]);
+            }
+        });
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Looks tracks up online. Matches at least `autoApplyScore` sure are
+/// applied right away; the rest wait for the user to pick one.
+#[tauri::command]
+async fn lookup_tracks(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    ensure_online(&app)?;
+    let state = app.state::<AppState>();
+    let threshold = state.settings.lock().unwrap().auto_apply_score;
+    let work: Vec<TrackItem> = state.library.lock().unwrap().tracks.iter().filter(|t| ids.contains(&t.id)).cloned().collect();
+    let client = metadata::client();
+    let cache = settings::cache_dir();
+    let total = work.len();
+    // Deezer allows 50 requests per 5 s; three tracks at a time stays under it.
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(3));
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut handles = vec![];
+    for t in work {
+        let (app, client, cache, sem, done) = (app.clone(), client.clone(), cache.clone(), sem.clone(), done.clone());
+        handles.push(tauri::async_runtime::spawn(async move {
+            let _permit = sem.acquire().await;
+            let found = metadata::lookup(&client, &t).await;
+            let best = found.as_ref().ok().and_then(|c| c.first().cloned()).filter(|c| c.score >= threshold);
+            let art = match best.as_ref().and_then(|c| c.artwork_url.clone().map(|u| (u, c.source.clone()))) {
+                Some((url, source)) => artwork::fetch(&client, &cache, &url, &source).await.ok(),
+                None => None,
+            };
+            let state = app.state::<AppState>();
+            let updated = with_track(&state, &t.id, |item| {
+                match found {
+                    Ok(c) => {
+                        item.candidates = c;
+                        if let Some(b) = &best {
+                            metadata::apply_candidate(&mut item.proposed, b);
+                            if art.is_some() {
+                                item.proposed_art = art;
+                            }
+                        }
+                    }
+                    Err(e) => item.error = Some(format!("Lookup failed: {e}")),
+                }
+                item.clone()
+            });
+            let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if let Ok(t) = updated {
+                progress(&app, "lookup", n, total, &t.file_name);
+                emit_tracks(&app, vec![t]);
+            }
+        }));
+    }
+    for h in handles {
+        let _ = h.await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn apply_candidate(app: AppHandle, id: String, index: usize, with_artwork: bool) -> Result<TrackItem, String> {
+    let state = app.state::<AppState>();
+    let cand = with_track(&state, &id, |t| t.candidates.get(index).cloned())?.ok_or("No such match")?;
+    let client = metadata::client();
+    // A Spotify or SoundCloud match with an ISRC: Deezer fills in the rest.
+    let mut extra = None;
+    if cand.source != "deezer" && !cand.tags.isrc.is_empty() {
+        extra = metadata::deezer_by_isrc(&client, &cand.tags.isrc).await.ok();
+    }
+    let art_url = cand.artwork_url.clone().or_else(|| extra.as_ref().and_then(|e| e.artwork_url.clone()));
+    let art = match (with_artwork, art_url) {
+        (true, Some(url)) => artwork::fetch(&client, &settings::cache_dir(), &url, &cand.source).await.ok(),
+        _ => None,
+    };
+    with_track(&state, &id, |t| {
+        if let Some(e) = &extra {
+            metadata::apply_candidate(&mut t.proposed, e);
+        }
+        metadata::apply_candidate(&mut t.proposed, &cand);
+        if art.is_some() {
+            t.proposed_art = art;
+        }
+        t.clone()
+    })
+}
+
+/// A new cover from a file on disk or a picture link.
+#[tauri::command]
+async fn set_artwork(app: AppHandle, id: String, source: String) -> Result<TrackItem, String> {
+    let cache = settings::cache_dir();
+    let art = if source.starts_with("http://") || source.starts_with("https://") {
+        artwork::fetch(&metadata::client(), &cache, &source, "manual").await?
+    } else {
+        let bytes = std::fs::read(&source).map_err(|e| e.to_string())?;
+        artwork::store(&cache, &bytes, "manual")?
+    };
+    let state = app.state::<AppState>();
+    with_track(&state, &id, |t| {
+        t.proposed_art = Some(art);
+        t.clone()
+    })
+}
+
+/// A cover pasted from the clipboard: the image's bytes.
+#[tauri::command]
+fn set_artwork_data(app: AppHandle, id: String, bytes: Vec<u8>) -> Result<TrackItem, String> {
+    if bytes.is_empty() {
+        return Err("The clipboard has no image".into());
+    }
+    let art = artwork::store(&settings::cache_dir(), &bytes, "manual")?;
+    let state = app.state::<AppState>();
+    with_track(&state, &id, |t| {
+        t.proposed_art = Some(art);
+        t.clone()
+    })
+}
+
+#[tauri::command]
+fn clear_artwork(state: State<AppState>, id: String) -> Result<TrackItem, String> {
+    with_track(&state, &id, |t| {
+        t.proposed_art = None;
+        t.clone()
+    })
+}
+
+#[tauri::command]
+async fn import_playlist(app: AppHandle, url: String) -> Result<Playlist, String> {
+    ensure_online(&app)?;
+    let state = app.state::<AppState>();
+    let creds = settings::credentials(&state.settings.lock().unwrap());
+    let client = metadata::client();
+    progress(&app, "playlist", 0, 1, "");
+    let (name, remote) = metadata::import_playlist(&client, &url, &creds).await?;
+    let source = if url.contains("soundcloud") { "soundcloud" } else if url.contains("deezer") { "deezer" } else { "spotify" };
+    let playlist = {
+        let mut lib = state.library.lock().unwrap();
+        let pl = metadata::match_playlist(&name, source, &url, remote, &mut lib.tracks);
+        lib.playlists.retain(|p| p.id != pl.id);
+        lib.playlists.push(pl.clone());
+        pl
+    };
+    // Each matched file takes the playlist's info and cover right away:
+    // that is what the playlist was imported for.
+    let total = playlist.track_ids.len();
+    for (n, id) in playlist.track_ids.iter().enumerate() {
+        if let Ok(t) = apply_candidate(app.clone(), id.clone(), 0, true).await {
+            emit_tracks(&app, vec![t]);
+        }
+        progress(&app, "playlist", n + 1, total, "");
+    }
+    Ok(playlist)
+}
+
+#[tauri::command]
+fn remove_playlist(state: State<AppState>, id: String) {
+    state.library.lock().unwrap().playlists.retain(|p| p.id != id);
+}
+
+#[tauri::command]
+async fn ai_names(app: AppHandle, ids: Vec<String>) -> Result<Vec<TrackItem>, String> {
+    let state = app.state::<AppState>();
+    let provider = ai_provider(&app);
+    let items: Vec<(String, ai::Item)> = state
+        .library
+        .lock()
+        .unwrap()
+        .tracks
+        .iter()
+        .filter(|t| ids.contains(&t.id))
+        .map(|t| (t.id.clone(), ai::Item { file_name: t.file_name.clone(), folder: t.folder.clone(), artist: t.current.artist.clone(), title: t.current.title.clone() }))
+        .collect();
+    progress(&app, "ai", 0, items.len(), "");
+    let only: Vec<ai::Item> = items.iter().map(|(_, i)| i.clone()).collect();
+    let guesses = guess_names(&provider, &only).await?;
+    let mut out = vec![];
+    for g in guesses {
+        let Some((id, _)) = items.get(g.index as usize) else { continue };
+        if let Ok(t) = with_track(&state, id, |t| {
+            if !g.title.is_empty() {
+                t.proposed.title = if g.mix.is_empty() { g.title.clone() } else { format!("{} ({})", g.title, g.mix) };
+            }
+            if !g.artist.is_empty() {
+                t.proposed.artist = g.artist.clone();
+            }
+            if !g.genre.is_empty() && t.proposed.genre.is_empty() {
+                t.proposed.genre = g.genre.clone();
+            }
+            t.clone()
+        }) {
+            out.push(t);
+        }
+    }
+    progress(&app, "ai", out.len(), out.len(), "");
+    Ok(out)
+}
+
+#[tauri::command]
+async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
+    let state = app.state::<AppState>();
+    let opts = state.settings.lock().unwrap().export_options();
+    let (root, mut tracks, playlists) = {
+        let lib = state.library.lock().unwrap();
+        (lib.root.clone().ok_or("Open a stick or folder first")?, lib.tracks.clone(), lib.playlists.clone())
+    };
+    let cache = settings::cache_dir();
+    let app2 = app.clone();
+    let root2 = root.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        export::export(&root2, &mut tracks, &playlists, &opts, &cache, &|p| progress(&app2, &format!("export-{}", p.stage), p.done, p.total, &p.current))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    // Read the result back, so every status reflects what's on the stick now.
+    let _ = open_library(app.clone(), root.to_string_lossy().to_string()).await;
+    Ok(report)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(AppState { library: Mutex::new(Library::default()), settings: Mutex::new(settings::load()) })
+        .setup(|app| {
+            let window = app.get_webview_window("main").expect("main window");
+            // Find out once whether Liquid Glass exists here, then use the user's choice.
+            #[cfg(target_os = "macos")]
+            apply_material(&window, true);
+            let glass = app.state::<AppState>().settings.lock().unwrap().glass;
+            apply_material(&window, glass);
+            // macOS: native Settings, toolbar and SF Symbols, through the Swift package.
+            #[cfg(target_os = "macos")]
+            {
+                native::init(app.handle(), on_native);
+                if let Ok(ns) = window.ns_window() {
+                    native::toolbar_install(ns);
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            set_secret,
+            open_settings,
+            system_icons,
+            native_toolbar,
+            test_ai,
+            set_artwork_data,
+            open_help,
+            forget_secrets,
+            clear_cache,
+            cache_size,
+            list_volumes,
+            open_library,
+            get_library,
+            update_track,
+            update_tracks,
+            revert_track,
+            analyze_tracks,
+            lookup_tracks,
+            apply_candidate,
+            set_artwork,
+            clear_artwork,
+            import_playlist,
+            remove_playlist,
+            ai_names,
+            apply_changes,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Deckprep");
+}

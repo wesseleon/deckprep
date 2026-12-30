@@ -1,0 +1,15 @@
+//! Deckprep's engine: scan a folder or USB stick, analyse tracks (BPM, beat
+//! grid, key, waveforms), find metadata and cover art, and write a USB
+//! export that Pioneer CDJ / XDJ players read, without rekordbox.
+
+pub mod ai;
+pub mod analyze;
+pub mod artwork;
+pub mod convert;
+pub mod export;
+pub mod keys;
+pub mod matching;
+pub mod metadata;
+pub mod model;
+pub mod scan;
+pub mod tags;

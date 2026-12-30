@@ -1,0 +1,264 @@
+/* The Settings window. Only tokens. */
+
+[data-window="settings"] body {
+  background: var(--bg-window-solid);
+}
+[data-platform="windows"][data-window="settings"] body {
+  background: transparent; /* Mica */
+}
+
+.prefs {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.prefs__body {
+  flex: 1;
+  overflow: auto;
+}
+.prefs__page {
+  max-width: var(--pref-page-max);
+  margin: 0 auto;
+  padding: var(--pref-page-padding);
+  display: flex;
+  flex-direction: column;
+  gap: var(--pref-group-gap);
+}
+
+/* ---- Groups and rows ---- */
+.pref-group {
+  display: flex;
+  flex-direction: column;
+}
+.pref-group__title {
+  margin: 0 0 var(--space-3) var(--space-5);
+  font-size: var(--pref-group-title-size);
+  font-weight: var(--pref-group-title-weight);
+}
+[data-platform="windows"] .pref-group__title,
+[data-platform="linux"] .pref-group__title {
+  margin-left: 0;
+}
+.pref-group__box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pref-card-gap);
+  border-radius: var(--pref-group-radius);
+  background: var(--bg-group);
+  box-shadow: 0 0 0 var(--border-width) var(--border-group), var(--shadow-group);
+  overflow: hidden;
+}
+.pref-group__footer {
+  margin: var(--space-3) var(--space-5) 0;
+  color: var(--text-secondary);
+  font-size: var(--pref-description-size);
+}
+.pref-row {
+  display: flex;
+  align-items: center;
+  gap: var(--pref-row-gap);
+  min-height: var(--pref-row-min);
+  padding: var(--pref-row-padding);
+  position: relative;
+}
+/* Separators between rows, inset like the system's. */
+.pref-row + .pref-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--space-5);
+  right: var(--space-5);
+  border-top: var(--border-width) solid var(--separator);
+}
+[data-platform="linux"] .pref-row + .pref-row::before {
+  left: 0;
+  right: 0;
+}
+.pref-row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+.pref-row__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.pref-row__title {
+  font-size: var(--pref-title-size);
+}
+.pref-row__description {
+  color: var(--text-secondary);
+  font-size: var(--pref-description-size);
+  overflow-wrap: anywhere;
+}
+.pref-row__control {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.pref-field {
+  width: var(--pref-field-width);
+}
+.pref-field--number {
+  width: var(--pref-number-width);
+  text-align: right;
+}
+
+/* Windows: each row is its own card. */
+[data-platform="windows"] .pref-group__box {
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+[data-platform="windows"] .pref-row {
+  border-radius: var(--pref-group-radius);
+  background: var(--bg-group);
+  box-shadow: 0 0 0 var(--border-width) var(--border-group);
+}
+[data-platform="windows"] .pref-row + .pref-row::before {
+  display: none;
+}
+[data-platform="windows"] .pref-group__footer {
+  margin-left: 0;
+}
+
+/* ---- macOS: title and pane toolbar in the title bar ---- */
+[data-platform="macos"] .prefs__toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-bottom: var(--border-width) solid var(--separator);
+  padding-bottom: var(--space-3);
+}
+.prefs__title {
+  height: var(--pref-titlebar);
+  display: flex;
+  align-items: center;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+[data-platform="macos"] .prefs__nav {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-1);
+}
+.prefs__tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: var(--pref-tab-min);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.prefs__tab .icon {
+  width: var(--pref-tab-icon);
+  height: var(--pref-tab-icon);
+}
+.prefs__tab:hover {
+  color: var(--text);
+}
+.prefs__tab--active,
+.prefs__tab--active:hover {
+  color: var(--accent, var(--accent-fallback));
+  background: color-mix(in srgb, var(--accent, var(--accent-fallback)) 14%, transparent);
+}
+
+/* ---- GNOME: a view switcher in the header bar ---- */
+[data-platform="linux"] .prefs__toolbar {
+  display: flex;
+  justify-content: center;
+  height: var(--toolbar-height);
+  align-items: center;
+  background: var(--bg-sidebar);
+  border-bottom: var(--border-width) solid var(--separator);
+}
+[data-platform="linux"] .prefs__nav {
+  display: flex;
+  gap: var(--space-2);
+}
+[data-platform="linux"] .prefs__tab {
+  flex-direction: row;
+  gap: var(--space-3);
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 var(--space-5);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+[data-platform="linux"] .prefs__tab .icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+[data-platform="linux"] .prefs__tab--active {
+  color: var(--text);
+  background: var(--bg-control);
+}
+
+/* ---- Windows: navigation pane and page title ---- */
+[data-platform="windows"] .prefs {
+  display: grid;
+  grid-template-columns: var(--pref-nav-width) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+[data-platform="windows"] .prefs__toolbar {
+  grid-column: 1 / -1;
+  height: var(--space-9);
+}
+[data-platform="windows"] .prefs__nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0 var(--space-3);
+}
+[data-platform="windows"] .prefs__tab {
+  flex-direction: row;
+  gap: var(--space-5);
+  height: var(--control-height-lg);
+  padding: 0 var(--space-5);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: var(--text-md);
+  position: relative;
+}
+[data-platform="windows"] .prefs__tab .icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+[data-platform="windows"] .prefs__tab:hover {
+  background: var(--bg-subtle);
+}
+[data-platform="windows"] .prefs__tab--active {
+  color: var(--text);
+  background: var(--bg-subtle);
+}
+[data-platform="windows"] .prefs__tab--active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  width: calc(var(--space-1) * 1.5);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+[data-platform="windows"] .prefs__body {
+  background: var(--bg-content);
+  border-top-left-radius: var(--radius-lg);
+  border-left: var(--border-width) solid var(--separator);
+  border-top: var(--border-width) solid var(--separator);
+}
+.prefs__page-title {
+  font-size: var(--pref-page-title-size);
+  font-weight: var(--weight-semibold);
+  line-height: var(--line-tight);
+}

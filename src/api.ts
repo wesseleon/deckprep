@@ -1,0 +1,260 @@
+// Typed wrappers around the Rust commands, and the shapes they return.
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface Tags {
+  title: string;
+  artist: string;
+  albumArtist: string;
+  album: string;
+  trackNumber: number | null;
+  discNumber: number | null;
+  genre: string;
+  year: number | null;
+  label: string;
+  remixer: string;
+  comment: string;
+  isrc: string;
+  bpm: number | null;
+  /** Camelot, e.g. "8A". */
+  key: string;
+}
+
+export interface Artwork {
+  path: string;
+  thumb: string;
+  width: number;
+  height: number;
+  source: string;
+}
+
+export interface Analysis {
+  bpm: number;
+  gridStart: number;
+  key: string;
+  beatConfidence: number;
+  keyConfidence: number;
+  lufs: number | null;
+  energy: number;
+  duration: number;
+}
+
+export interface Candidate {
+  source: string;
+  tags: Tags;
+  duration: number | null;
+  artworkUrl: string | null;
+  score: number;
+  url: string | null;
+}
+
+export type Status = "ready" | "new" | "outdated";
+
+export interface AudioInfo {
+  duration: number;
+  bitrate: number;
+  sampleRate: number;
+  bitDepth: number;
+  size: number;
+  /** What the file really holds: "flac", "wav", "aiff", "alac", "aac", "mp3". */
+  format: string;
+  lossless: boolean;
+}
+
+export interface TrackItem {
+  id: string;
+  path: string;
+  stickPath: string;
+  fileName: string;
+  folder: string;
+  status: Status;
+  info: AudioInfo;
+  current: Tags;
+  proposed: Tags;
+  currentArt: Artwork | null;
+  proposedArt: Artwork | null;
+  analysis: Analysis | null;
+  candidates: Candidate[];
+  pdbId: number | null;
+  fixExtension: string | null;
+  /** E.g. "FLAC 16-bit 44.1 kHz" when the output format will convert it. */
+  convertTo: string | null;
+  skip: boolean;
+  error: string | null;
+}
+
+export interface RemoteTrack {
+  source: string;
+  tags: Tags;
+  duration: number | null;
+  artworkUrl: string | null;
+  url: string | null;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  source: "folder" | "spotify" | "soundcloud" | "deezer" | "stick";
+  url: string | null;
+  trackIds: string[];
+  missing: RemoteTrack[];
+}
+
+export interface LibraryView {
+  root: string | null;
+  name: string;
+  hasExport: boolean;
+  tracks: TrackItem[];
+  playlists: Playlist[];
+}
+
+export type OutputFormat = "keep" | "flac" | "wav" | "aiff" | "mp3";
+export type Mp3Quality = "cbr320" | "cbr256" | "cbr192" | "v0" | "v2";
+
+export interface OutputOptions {
+  format: OutputFormat;
+  /** 16 or 24; null keeps the source's. */
+  bitDepth: number | null;
+  /** null keeps the source's. */
+  sampleRate: number | null;
+  mp3: Mp3Quality;
+  /** Also convert MP3/AAC files (they don't get better, only bigger). */
+  convertLossy: boolean;
+}
+
+export interface Settings {
+  destination: string | null;
+  layout: "keepFolders" | "artistAlbum" | "custom";
+  writeTags: boolean;
+  embedArtwork: boolean;
+  keyNotation: "camelot" | "musical";
+  folderPlaylists: boolean;
+  retireOneLibrary: boolean;
+  output: OutputOptions;
+  minBpm: number;
+  maxBpm: number;
+  roundBpm: boolean;
+  autoApplyScore: number;
+  aiModel: string;
+  aiProvider: string;
+  aiBaseUrl: string;
+  rename: boolean;
+  filePattern: string;
+  folderPattern: string;
+  theme: "system" | "light" | "dark";
+  checkUpdates: boolean;
+  glass: boolean;
+  online: boolean;
+  spotifyClientId: string;
+  soundcloudClientId: string;
+  recent: string[];
+}
+
+export type SecretName = "spotifyClientSecret" | "soundcloudClientSecret" | "anthropicApiKey" | "openaiApiKey" | "geminiApiKey" | "mistralApiKey" | "customApiKey" | "omlxApiKey";
+
+export interface SettingsView {
+  settings: Settings;
+  secrets: SecretName[];
+  version: string;
+  /** macOS 26+ has Liquid Glass. */
+  glassSupported: boolean;
+}
+
+export interface Volume {
+  path: string;
+  name: string;
+  hasExport: boolean;
+}
+
+export interface Report {
+  tracks: number;
+  analysed: number;
+  tagsWritten: number;
+  copied: number;
+  converted: number;
+  playlists: number;
+  errors: [string, string][];
+  backup: string | null;
+  destination: string;
+}
+
+export interface Progress {
+  task: string;
+  done: number;
+  total: number;
+  current: string;
+}
+
+export const api = {
+  getSettings: () => invoke<SettingsView>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<LibraryView>("save_settings", { settings }),
+  setSecret: (name: SecretName, value: string) => invoke<void>("set_secret", { name, value }),
+  openSettings: (pane?: string) => invoke<void>("open_settings", { pane }),
+  openHelp: (topic?: string) => invoke<void>("open_help", { topic }),
+  forgetSecrets: () => invoke<void>("forget_secrets"),
+  clearCache: () => invoke<number>("clear_cache"),
+  cacheSize: () => invoke<number>("cache_size"),
+  listVolumes: () => invoke<Volume[]>("list_volumes"),
+  openLibrary: (path: string) => invoke<LibraryView>("open_library", { path }),
+  getLibrary: () => invoke<LibraryView>("get_library"),
+  updateTrack: (id: string, proposed: Tags, skip: boolean) => invoke<TrackItem>("update_track", { id, proposed, skip }),
+  updateTracks: (ids: string[], field: keyof Tags | "skip", value: unknown) => invoke<TrackItem[]>("update_tracks", { ids, field, value }),
+  revertTrack: (id: string) => invoke<TrackItem>("revert_track", { id }),
+  analyze: (ids: string[]) => invoke<void>("analyze_tracks", { ids }),
+  lookup: (ids: string[]) => invoke<void>("lookup_tracks", { ids }),
+  applyCandidate: (id: string, index: number, withArtwork: boolean) => invoke<TrackItem>("apply_candidate", { id, index, withArtwork }),
+  setArtwork: (id: string, source: string) => invoke<TrackItem>("set_artwork", { id, source }),
+  setArtworkData: (id: string, bytes: Uint8Array) => invoke<TrackItem>("set_artwork_data", { id, bytes: Array.from(bytes) }),
+  testAi: () => invoke<string>("test_ai"),
+  nativeToolbar: (state: unknown) => invoke<void>("native_toolbar", { state }),
+  clearArtwork: (id: string) => invoke<TrackItem>("clear_artwork", { id }),
+  importPlaylist: (url: string) => invoke<Playlist>("import_playlist", { url }),
+  removePlaylist: (id: string) => invoke<void>("remove_playlist", { id }),
+  aiNames: (ids: string[]) => invoke<TrackItem[]>("ai_names", { ids }),
+  applyChanges: () => invoke<Report>("apply_changes"),
+};
+
+export const onProgress = (f: (p: Progress) => void): Promise<UnlistenFn> => listen<Progress>("progress", (e) => f(e.payload));
+export const onTracksUpdated = (f: (t: TrackItem[]) => void): Promise<UnlistenFn> => listen<TrackItem[]>("tracks-updated", (e) => f(e.payload));
+
+export const onSettingsChanged = (f: (s: SettingsView) => void): Promise<UnlistenFn> => listen<SettingsView>("settings-changed", (e) => f(e.payload));
+export const onLibraryChanged = (f: (l: LibraryView) => void): Promise<UnlistenFn> => listen<LibraryView>("library-changed", (e) => f(e.payload));
+export const onHelpTopic = (f: (topic: string) => void): Promise<UnlistenFn> => listen<string>("help-topic", (e) => f(e.payload));
+export const onSettingsPane = (f: (pane: string) => void): Promise<UnlistenFn> => listen<string>("settings-pane", (e) => f(e.payload));
+
+/** A cached picture as a URL the web view can show. */
+export const imageUrl = (path: string | undefined | null) => (path ? convertFileSrc(path) : undefined);
+
+// ---- Helpers shared by the UI ----
+
+export const TAG_FIELDS: (keyof Tags)[] = ["title", "artist", "albumArtist", "album", "trackNumber", "discNumber", "genre", "year", "label", "remixer", "comment", "isrc", "bpm", "key"];
+
+export function changedFields(t: TrackItem): (keyof Tags)[] {
+  return TAG_FIELDS.filter((f) => (t.current[f] ?? null) !== (t.proposed[f] ?? null));
+}
+
+export type Need = "ready" | "pending" | "process";
+
+/** What applying would do to this track: nothing, write changes, or process it for the players. */
+export function needOf(t: TrackItem): Need {
+  if (t.skip) return "ready";
+  if (t.status !== "ready" || t.fixExtension || t.convertTo) return "process";
+  if (changedFields(t).length > 0 || t.proposedArt) return "pending";
+  return "ready";
+}
+
+export const CAMELOT = Array.from({ length: 12 }, (_, i) => i + 1).flatMap((n) => [`${n}A`, `${n}B`]);
+
+const MUSICAL: Record<string, string> = {
+  "1A": "Abm", "1B": "B", "2A": "Ebm", "2B": "F#", "3A": "Bbm", "3B": "Db", "4A": "Fm", "4B": "Ab",
+  "5A": "Cm", "5B": "Eb", "6A": "Gm", "6B": "Bb", "7A": "Dm", "7B": "F", "8A": "Am", "8B": "C",
+  "9A": "Em", "9B": "G", "10A": "Bm", "10B": "D", "11A": "F#m", "11B": "A", "12A": "Dbm", "12B": "E",
+};
+
+export const keyLabel = (camelot: string, notation: Settings["keyNotation"]) => (notation === "musical" ? MUSICAL[camelot] ?? camelot : camelot);
+
+export function formatDuration(s: number) {
+  if (!s) return "";
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+}

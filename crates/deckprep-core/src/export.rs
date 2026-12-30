@@ -1,0 +1,701 @@
+//! Applies the reviewed changes: copies files (when exporting elsewhere),
+//! writes tags and covers into them, builds analysis files for tracks that
+//! need them, and writes the stick's library (export.pdb) with playlists.
+//!
+//! Tracks rekordbox already analysed keep its analysis files untouched
+//! (cues, phrases, 3-band waveforms and all), unless their BPM was edited.
+
+use crate::keys::Notation;
+use crate::model::{Playlist, Status, TrackItem};
+use crate::{analyze, artwork, convert, scan};
+use cdj_export::{anlz, pdb};
+use rayon::prelude::*;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Layout {
+    /// Same folders as the source.
+    #[default]
+    KeepFolders,
+    /// /Contents/Artist/Album/file, as rekordbox lays a stick out.
+    ArtistAlbum,
+    /// /Contents/ + the folder pattern, e.g. "{genre}/{artist}".
+    Custom,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Options {
+    /// Where the export goes. None = in place, on the library that was opened.
+    pub destination: Option<PathBuf>,
+    pub layout: Layout,
+    pub write_tags: bool,
+    pub embed_artwork: bool,
+    pub key_notation: Notation,
+    /// One playlist per top-level folder.
+    pub folder_playlists: bool,
+    /// Move a stale exportLibrary.db (OneLibrary) into the backup, so players
+    /// read the export.pdb this app wrote rather than an out-of-date copy.
+    pub retire_one_library: bool,
+    pub analysis: analyze::Options,
+    /// One output format for every file.
+    pub convert: convert::Options,
+    /// Rename files after their tags, with `file_pattern`.
+    pub rename: bool,
+    /// E.g. "{artist} - {title}". See `render_pattern` for the fields.
+    pub file_pattern: String,
+    /// For `Layout::Custom`, e.g. "{genre}/{artist}".
+    pub folder_pattern: String,
+}
+
+pub const DEFAULT_FILE_PATTERN: &str = "{artist} - {title}";
+pub const DEFAULT_FOLDER_PATTERN: &str = "{genre}/{artist}";
+
+/// Fills a naming pattern from a track's tags. Fields: {artist} {title} {album} {albumArtist}
+/// {genre} {label} {remixer} {year} {track} {bpm} {key}. Separators around an empty field go too,
+/// so "{artist} - {title} [{key}]" with no key gives "Artist - Title".
+pub fn render_pattern(pattern: &str, t: &crate::model::Tags) -> String {
+    let num = |n: Option<u32>, w: usize| n.filter(|n| *n > 0).map(|n| format!("{n:0w$}")).unwrap_or_default();
+    let field = |name: &str| -> String {
+        match name {
+            "artist" => t.artist.clone(),
+            "title" => t.title.clone(),
+            "album" => t.album.clone(),
+            "albumArtist" => if t.album_artist.is_empty() { t.artist.clone() } else { t.album_artist.clone() },
+            "genre" => t.genre.clone(),
+            "label" => t.label.clone(),
+            "remixer" => t.remixer.clone(),
+            "year" => num(t.year.map(u32::from), 0),
+            "track" => num(t.track_number, 2),
+            "bpm" => t.bpm.map(|b| format!("{}", b.round() as i64)).unwrap_or_default(),
+            "key" => t.key.clone(),
+            _ => String::new(),
+        }
+    };
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(a) = rest.find('{') {
+        out.push_str(&rest[..a]);
+        match rest[a..].find('}') {
+            Some(b) => {
+                let v = field(&rest[a + 1..a + b]);
+                // Mark empty fields so their brackets and separators can be dropped below.
+                out.push_str(if v.is_empty() { "\u{1}" } else { &v });
+                rest = &rest[a + b + 1..];
+            }
+            None => {
+                out.push_str(&rest[a..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    for (open, close) in [("(", ")"), ("[", "]")] {
+        out = out.replace(&format!("{open}\u{1}{close}"), "");
+    }
+    let parts: Vec<String> = out.split('/').map(|seg| {
+        let mut seg = seg.to_string();
+        for sep in [" - ", " – ", " _ ", "_", " "] {
+            seg = seg.replace(&format!("\u{1}{sep}"), "").replace(&format!("{sep}\u{1}"), "");
+        }
+        seg.replace('\u{1}', "").split_whitespace().collect::<Vec<_>>().join(" ")
+    }).collect();
+    parts.join("/")
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            destination: None,
+            layout: Layout::KeepFolders,
+            write_tags: true,
+            embed_artwork: true,
+            key_notation: Notation::Camelot,
+            folder_playlists: true,
+            retire_one_library: true,
+            analysis: analyze::Options::default(),
+            convert: convert::Options::default(),
+            rename: false,
+            file_pattern: DEFAULT_FILE_PATTERN.into(),
+            folder_pattern: DEFAULT_FOLDER_PATTERN.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub tracks: usize,
+    pub analysed: usize,
+    pub tags_written: usize,
+    pub copied: usize,
+    pub converted: usize,
+    pub playlists: usize,
+    pub errors: Vec<(String, String)>,
+    pub backup: Option<String>,
+    pub destination: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub stage: String,
+    pub done: usize,
+    pub total: usize,
+    pub current: String,
+}
+
+/// A FAT32-safe file or folder name.
+pub fn safe_name(s: &str) -> String {
+    let t: String = s.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
+    let t: String = t.trim().trim_end_matches(['.', ' ']).chars().take(120).collect();
+    if t.is_empty() { "Unknown".into() } else { t }
+}
+
+/// Notes on each track what the output-format setting will turn it into.
+pub fn mark_conversions(tracks: &mut [TrackItem], opts: &convert::Options) {
+    for t in tracks {
+        t.convert_to = convert::plan(&t.info, opts).map(|x| {
+            let fmt = x.extension().to_uppercase();
+            if x.format == convert::Format::Mp3 { fmt } else { format!("{fmt} {}-bit {} kHz", x.bit_depth, x.sample_rate as f64 / 1000.0) }
+        });
+    }
+}
+
+/// Where the file goes on the stick, with the extension it will have.
+pub fn dest_stick_path(t: &TrackItem, opts: &Options, in_place: bool) -> String {
+    let p = dest_stick_path_as_is(t, opts, in_place);
+    let ext = match convert::plan(&t.info, &opts.convert) {
+        Some(target) => Some(target.extension().to_string()),
+        None => t.fix_extension.clone(),
+    };
+    match ext {
+        Some(ext) => Path::new(&p).with_extension(ext).to_string_lossy().replace('\\', "/"),
+        None => p,
+    }
+}
+
+fn dest_stick_path_as_is(t: &TrackItem, opts: &Options, in_place: bool) -> String {
+    let file = file_name_for(t, opts);
+    if in_place || opts.layout == Layout::KeepFolders {
+        if !opts.rename {
+            return t.stick_path.clone();
+        }
+        let parent = t.stick_path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        return format!("{parent}/{file}");
+    }
+    if opts.layout == Layout::Custom {
+        let folders = render_pattern(&opts.folder_pattern, &t.proposed);
+        let folders: Vec<String> = folders.split('/').filter(|p| !p.trim().is_empty()).map(safe_name).collect();
+        return if folders.is_empty() { format!("/Contents/{file}") } else { format!("/Contents/{}/{file}", folders.join("/")) };
+    }
+    let artist = if !t.proposed.album_artist.is_empty() { &t.proposed.album_artist } else { &t.proposed.artist };
+    let album = if t.proposed.album.is_empty() { "Unknown Album" } else { &t.proposed.album };
+    format!("/Contents/{}/{}/{}", safe_name(if artist.is_empty() { "Unknown Artist" } else { artist }), safe_name(album), file)
+}
+
+/// The file's name on the stick: renamed after its tags when asked, else as it is.
+pub fn file_name_for(t: &TrackItem, opts: &Options) -> String {
+    if opts.rename && !opts.file_pattern.trim().is_empty() && !t.proposed.title.is_empty() {
+        let name = render_pattern(&opts.file_pattern, &t.proposed).replace('/', "-");
+        if !name.trim().is_empty() {
+            let ext = Path::new(&t.file_name).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            return format!("{}{ext}", safe_name(&name));
+        }
+    }
+    safe_name(&t.file_name)
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// Name → id table that hands out ids in first-seen order.
+#[derive(Default)]
+struct Names {
+    ids: HashMap<String, u32>,
+    rows: Vec<(u32, String)>,
+}
+
+impl Names {
+    fn id(&mut self, name: &str) -> u32 {
+        let name = name.trim();
+        if name.is_empty() {
+            return 0;
+        }
+        if let Some(i) = self.ids.get(name) {
+            return *i;
+        }
+        let i = self.rows.len() as u32 + 1;
+        self.ids.insert(name.to_string(), i);
+        self.rows.push((i, name.to_string()));
+        i
+    }
+}
+
+/// The result of preparing one track's files.
+struct Prepared {
+    item_id: String,
+    stick_path: String,
+    size: u64,
+    analyze_path: String,
+    analysed_now: bool,
+    tags_written: bool,
+    copied: bool,
+    converted: bool,
+    duration: f64,
+    bpm: f64,
+}
+
+fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
+    let tmp = dst.with_extension("deckprep-tmp");
+    std::fs::copy(src, &tmp).map_err(|e| format!("Couldn't copy: {e}"))?;
+    std::fs::rename(&tmp, dst).map_err(|e| format!("Couldn't copy: {e}"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare(
+    t: &mut TrackItem,
+    src_root: &Path,
+    dst_root: &Path,
+    in_place: bool,
+    opts: &Options,
+    cache: &Path,
+    old: Option<&pdb::Track>,
+) -> Result<Prepared, String> {
+    let sp = dest_stick_path(t, opts, in_place);
+    let dst = dst_root.join(sp.trim_start_matches('/'));
+    let src = PathBuf::from(&t.path);
+    let mut copied = false;
+    let target = convert::plan(&t.info, &opts.convert);
+    if let Some(target) = target {
+        if dst != src && dst.exists() && in_place {
+            return Err(format!("Can't convert to {}: a file with that name exists", dst.display()));
+        }
+        convert::convert(&src, &dst, target, &opts.convert)?;
+        if in_place && dst != src {
+            // The converted file replaces the original.
+            std::fs::remove_file(&src).map_err(|e| format!("Converted, but couldn't remove the original: {e}"))?;
+        }
+        t.path = if in_place { dst.to_string_lossy().to_string() } else { t.path.clone() };
+        if in_place {
+            t.stick_path = sp.clone();
+        }
+        t.fix_extension = None;
+        t.convert_to = None;
+        // The new file has no tags yet: carry everything over.
+        let tags = if opts.write_tags { &t.proposed } else { &t.current };
+        let art = if opts.embed_artwork { t.proposed_art.as_ref().or(t.current_art.as_ref()) } else { t.current_art.as_ref() };
+        let jpeg = art.map(artwork::for_embedding).transpose()?;
+        crate::tags::write(&dst, tags, jpeg.as_deref(), opts.key_notation)?;
+        if let Ok(r) = crate::tags::read(&dst) {
+            t.info = r.info;
+        }
+        if target.format == convert::Format::Mp3 {
+            // The encoder shifts the audio slightly: analyse the new file.
+            t.analysis = None;
+        }
+    } else if in_place && dst != src {
+        // Only the extension changed: rename on the stick.
+        if dst.exists() {
+            return Err(format!("Can't rename to {}: a file with that name exists", dst.display()));
+        }
+        std::fs::rename(&src, &dst).map_err(|e| format!("Couldn't rename: {e}"))?;
+        t.path = dst.to_string_lossy().to_string();
+        t.stick_path = sp.clone();
+        t.fix_extension = None;
+    }
+    let src = PathBuf::from(&t.path);
+    if !in_place && target.is_none() {
+        let same = std::fs::metadata(&dst).map(|m| m.len() == t.info.size).unwrap_or(false);
+        if !same || t.current != t.proposed || t.proposed_art.is_some() {
+            copy_file(&src, &dst)?;
+            copied = true;
+        }
+    }
+
+    // Tags and cover into the file on the stick.
+    let tags_changed = t.current != t.proposed;
+    let cover = if opts.embed_artwork { t.proposed_art.as_ref() } else { None };
+    let mut tags_written = target.is_some();
+    if target.is_none() && opts.write_tags && (tags_changed || cover.is_some()) {
+        let jpeg = cover.map(artwork::for_embedding).transpose()?;
+        crate::tags::write(&dst, &t.proposed, jpeg.as_deref(), opts.key_notation)?;
+        tags_written = true;
+    }
+    let size = std::fs::metadata(&dst).map(|m| m.len()).map_err(|e| e.to_string())?;
+
+    // Analysis files. Keep rekordbox's when the track is ready and its BPM
+    // wasn't edited.
+    let old_bpm = old.map(|o| o.bpm_x100 as f64 / 100.0);
+    let bpm_edited = match (old_bpm, t.proposed.bpm) {
+        (Some(a), Some(b)) => (a - b).abs() > 0.005,
+        _ => false,
+    };
+    let keep_existing = t.status == Status::Ready && !bpm_edited && in_place && target.is_none();
+    if keep_existing {
+        let o = old.unwrap();
+        return Ok(Prepared {
+            item_id: t.id.clone(),
+            stick_path: sp,
+            size,
+            analyze_path: o.analyze_path.clone(),
+            analysed_now: false,
+            tags_written,
+            copied,
+            converted: false,
+            duration: o.duration_sec as f64,
+            bpm: t.proposed.bpm.unwrap_or(o.bpm_x100 as f64 / 100.0),
+        });
+    }
+
+    // Rekordbox's files from the source, re-pathed, when only the location changed.
+    let to_mp3 = target.map(|t| t.format == convert::Format::Mp3).unwrap_or(false);
+    let src_anlz = old.filter(|_| t.status == Status::Ready && !bpm_edited && !to_mp3).map(|o| src_root.join(o.analyze_path.trim_start_matches('/')));
+    let base = src_anlz.as_ref().and_then(|p| p.parent()).map(anlz::Base::read).unwrap_or_default();
+    let mut analysed_now = false;
+    let (beats, waves, duration, bpm) = if base.dat.is_some() {
+        (vec![], None, old.map(|o| o.duration_sec as f64).unwrap_or(t.info.duration), t.proposed.bpm.unwrap_or(0.0))
+    } else {
+        // Analyse what ends up on the stick when it was converted.
+        let src = if target.is_some() { dst.clone() } else { src.clone() };
+        if t.analysis.is_none() {
+            t.analysis = Some(analyze::analyze(&src, cache, opts.analysis)?);
+            analysed_now = true;
+        }
+        let a = t.analysis.as_ref().unwrap();
+        let bpm = t.proposed.bpm.filter(|b| *b > 0.0).unwrap_or(a.bpm);
+        let duration = if a.duration > 0.0 { a.duration } else { t.info.duration };
+        let waves = analyze::load_waves(&analyze::waves_cache_path(cache, &src)).or_else(|| {
+            // Cache gone (or the file was analysed elsewhere): decode again.
+            analyze::analyze(&src, cache, opts.analysis).ok();
+            analyze::load_waves(&analyze::waves_cache_path(cache, &src))
+        });
+        (anlz::grid(bpm, a.grid_start, duration), waves, duration, bpm)
+    };
+    let samples = if pdb::file_type(&sp) == 1 { std::fs::read(&dst).ok().and_then(|d| anlz::mp3_samples(&d)).unwrap_or(0) } else { 0 };
+    let files = anlz::build(&sp, &base, &beats, &[], waves.as_ref(), samples);
+    let dir = anlz::dir_for(&sp);
+    let abs = dst_root.join(dir.trim_start_matches('/'));
+    std::fs::create_dir_all(&abs).map_err(|e| e.to_string())?;
+    std::fs::write(abs.join("ANLZ0000.DAT"), &files.dat).map_err(|e| e.to_string())?;
+    std::fs::write(abs.join("ANLZ0000.EXT"), &files.ext).map_err(|e| e.to_string())?;
+    match &files.two_ex {
+        Some(b) => std::fs::write(abs.join("ANLZ0000.2EX"), b).map_err(|e| e.to_string())?,
+        None => {
+            let _ = std::fs::remove_file(abs.join("ANLZ0000.2EX"));
+        }
+    }
+    Ok(Prepared {
+        item_id: t.id.clone(),
+        stick_path: sp,
+        size,
+        analyze_path: format!("{dir}/ANLZ0000.DAT"),
+        analysed_now,
+        tags_written,
+        copied,
+        converted: target.is_some(),
+        duration,
+        bpm,
+    })
+}
+
+/// Copies the stick's current library files into a dated backup folder and,
+/// when asked, moves the OneLibrary database out of the way.
+fn backup(dst_root: &Path, retire_one_library: bool) -> Result<Option<PathBuf>, String> {
+    let rb = dst_root.join("PIONEER/rekordbox");
+    if !rb.join("export.pdb").exists() {
+        return Ok(None);
+    }
+    let dir = dst_root.join("PIONEER/DECKPREP").join(format!("backup-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for name in ["export.pdb", "exportExt.pdb", "exportLibrary.db"] {
+        let p = rb.join(name);
+        if p.exists() {
+            std::fs::copy(&p, dir.join(name)).map_err(|e| format!("Backup of {name} failed: {e}"))?;
+        }
+    }
+    if retire_one_library {
+        for name in ["exportLibrary.db", "exportLibrary.db-wal", "exportLibrary.db-shm"] {
+            let _ = std::fs::remove_file(rb.join(name));
+        }
+    }
+    Ok(Some(dir))
+}
+
+/// Exports `tracks` from the library at `src_root`. Updates the items in
+/// place (analysis results). `progress` is called as work goes.
+pub fn export(
+    src_root: &Path,
+    tracks: &mut [TrackItem],
+    playlists: &[Playlist],
+    opts: &Options,
+    cache: &Path,
+    progress: &(dyn Fn(Progress) + Sync),
+) -> Result<Report, String> {
+    let dst_root = opts.destination.clone().unwrap_or_else(|| src_root.to_path_buf());
+    let in_place = dst_root == src_root;
+    if !dst_root.is_dir() {
+        return Err(format!("{} is not available", dst_root.display()));
+    }
+    let src_existing = scan::read_existing(src_root);
+    let dst_existing = if in_place { src_existing.clone() } else { scan::read_existing(&dst_root) };
+    let src_by_path: HashMap<String, pdb::Track> =
+        src_existing.iter().flat_map(|e| e.tracks.iter().map(|t| (t.file_path.clone(), t.clone()))).collect();
+
+    // 1. Files and analysis, in parallel.
+    let total = tracks.iter().filter(|t| !t.skip).count();
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let errors = Mutex::new(vec![]);
+    let prepared: Vec<Prepared> = tracks
+        .par_iter_mut()
+        .filter(|t| !t.skip)
+        .filter_map(|t| {
+            let old = src_by_path.get(&t.stick_path);
+            let r = prepare(t, src_root, &dst_root, in_place, opts, cache, old);
+            let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            progress(Progress { stage: "tracks".into(), done: n, total, current: t.file_name.clone() });
+            match r {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    t.error = Some(e.clone());
+                    errors.lock().unwrap().push((t.id.clone(), e));
+                    None
+                }
+            }
+        })
+        .collect();
+    let prepared: HashMap<String, Prepared> = prepared.into_iter().map(|p| (p.item_id.clone(), p)).collect();
+    progress(Progress { stage: "library".into(), done: 0, total: 1, current: String::new() });
+
+    // 2. The library. Track ids carry over from the destination's library
+    //    (players' histories refer to them); new tracks get fresh ones.
+    let dst_by_path: HashMap<String, pdb::Track> =
+        dst_existing.iter().flat_map(|e| e.tracks.iter().map(|t| (t.file_path.clone(), t.clone()))).collect();
+    let mut next_id = dst_existing.iter().flat_map(|e| e.tracks.iter().map(|t| t.id)).max().unwrap_or(0) + 1;
+    let old_art: HashMap<u32, String> = dst_existing.iter().flat_map(|e| e.artwork.iter().cloned()).collect();
+    let mut next_art = old_art.keys().max().copied().unwrap_or(0) + 1;
+    let date = today();
+
+    let mut artists = Names::default();
+    let mut genres = Names::default();
+    let mut labels = Names::default();
+    let mut keys = Names::default();
+    let mut albums: Vec<pdb::Album> = vec![];
+    let mut album_ids: HashMap<(String, u32), u32> = HashMap::new();
+    let mut artwork_rows: Vec<(u32, String)> = vec![];
+    let mut rows: Vec<pdb::Track> = vec![];
+    let mut id_of: HashMap<String, u32> = HashMap::new();
+
+    for t in tracks.iter().filter(|t| !t.skip) {
+        let Some(p) = prepared.get(&t.id) else { continue };
+        let old = dst_by_path.get(&p.stick_path);
+        let id = match old {
+            Some(o) => o.id,
+            None => {
+                next_id += 1;
+                next_id - 1
+            }
+        };
+        id_of.insert(t.id.clone(), id);
+        let tags = &t.proposed;
+        let artist_id = artists.id(&tags.artist);
+        let album_artist_id = if tags.album_artist.is_empty() { artist_id } else { artists.id(&tags.album_artist) };
+        let album_id = if tags.album.trim().is_empty() {
+            0
+        } else {
+            *album_ids.entry((tags.album.trim().to_string(), album_artist_id)).or_insert_with(|| {
+                let id = albums.len() as u32 + 1;
+                albums.push(pdb::Album { id, name: tags.album.trim().to_string(), artist_id: album_artist_id });
+                id
+            })
+        };
+        let key_name = if tags.key.is_empty() { String::new() } else { crate::keys::display(&tags.key, opts.key_notation) };
+
+        // Artwork: a new cover gets new files; otherwise keep the stick's.
+        let mut artwork_id = 0;
+        let art_source = t.proposed_art.as_ref().or(if old.map(|o| o.artwork_id).unwrap_or(0) == 0 { t.current_art.as_ref() } else { None });
+        if let Some(art) = art_source {
+            let aid = next_art;
+            next_art += 1;
+            let folder = format!("/PIONEER/Artwork/{:05}", aid / 1000 + 1);
+            let small = format!("{folder}/a{aid}.jpg");
+            match artwork::for_stick(Path::new(&art.path)) {
+                Ok((s, m)) => {
+                    let dir = dst_root.join(folder.trim_start_matches('/'));
+                    if std::fs::create_dir_all(&dir).is_ok()
+                        && std::fs::write(dir.join(format!("a{aid}.jpg")), s).is_ok()
+                        && std::fs::write(dir.join(format!("a{aid}_m.jpg")), m).is_ok()
+                    {
+                        artwork_rows.push((aid, small));
+                        artwork_id = aid;
+                    }
+                }
+                Err(e) => errors.lock().unwrap().push((t.id.clone(), format!("Cover: {e}"))),
+            }
+        } else if let Some(o) = old.filter(|o| o.artwork_id != 0) {
+            if let Some(path) = old_art.get(&o.artwork_id) {
+                artwork_rows.push((o.artwork_id, path.clone()));
+                artwork_id = o.artwork_id;
+            }
+        }
+
+        let file_name = Path::new(&p.stick_path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        rows.push(pdb::Track {
+            id,
+            title: if tags.title.is_empty() { file_name.clone() } else { tags.title.clone() },
+            artist_id,
+            album_id,
+            genre_id: genres.id(&tags.genre),
+            label_id: labels.id(&tags.label),
+            key_id: keys.id(&key_name),
+            artwork_id,
+            color_id: old.map(|o| o.color_id).unwrap_or(0),
+            rating: old.map(|o| o.rating).unwrap_or(0),
+            bpm_x100: (p.bpm * 100.0).round().max(0.0) as u32,
+            duration_sec: p.duration.round().clamp(0.0, 65535.0) as u16,
+            bitrate: if t.info.bitrate > 0 { t.info.bitrate } else if p.duration > 0.0 { (p.size as f64 * 8.0 / p.duration / 1000.0).round() as u32 } else { 0 },
+            sample_rate: if t.info.sample_rate > 0 { t.info.sample_rate } else { 44100 },
+            sample_depth: if t.info.bit_depth > 0 { t.info.bit_depth } else { 16 },
+            file_size: p.size.min(u32::MAX as u64) as u32,
+            file_type: pdb::file_type(&p.stick_path),
+            year: tags.year.unwrap_or(0),
+            play_count: old.map(|o| o.play_count).unwrap_or(0),
+            comment: tags.comment.clone(),
+            date_added: old.map(|o| o.date_added.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| date.clone()),
+            release_date: old.map(|o| o.release_date.clone()).unwrap_or_default(),
+            file_path: p.stick_path.clone(),
+            file_name,
+            analyze_path: p.analyze_path.clone(),
+            analyze_date: if p.analysed_now || old.is_none() { date.clone() } else { old.map(|o| o.analyze_date.clone()).unwrap_or_default() },
+            track_number: tags.track_number.unwrap_or(0),
+            disc_number: tags.disc_number.unwrap_or(0) as u16,
+            mix_name: String::new(),
+        });
+    }
+
+    // Tracks left out of this run stay in the library as they were.
+    if let Some(e) = dst_existing.as_ref().filter(|_| in_place) {
+        let name = |v: &[(u32, String)], id: u32| v.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone()).unwrap_or_default();
+        for t in tracks.iter().filter(|t| t.skip) {
+            let Some(o) = dst_by_path.get(&t.stick_path) else { continue };
+            let mut r = o.clone();
+            r.artist_id = artists.id(&name(&e.artists, o.artist_id));
+            r.genre_id = genres.id(&name(&e.genres, o.genre_id));
+            r.label_id = labels.id(&name(&e.labels, o.label_id));
+            r.key_id = keys.id(&name(&e.keys, o.key_id));
+            r.album_id = match e.albums.iter().find(|a| a.id == o.album_id) {
+                Some(a) => {
+                    let aa = artists.id(&name(&e.artists, a.artist_id));
+                    *album_ids.entry((a.name.clone(), aa)).or_insert_with(|| {
+                        let id = albums.len() as u32 + 1;
+                        albums.push(pdb::Album { id, name: a.name.clone(), artist_id: aa });
+                        id
+                    })
+                }
+                None => 0,
+            };
+            if let Some(path) = old_art.get(&o.artwork_id) {
+                artwork_rows.push((o.artwork_id, path.clone()));
+            } else {
+                r.artwork_id = 0;
+            }
+            id_of.insert(t.id.clone(), r.id);
+            rows.push(r);
+        }
+    }
+
+    // 3. Playlists: the stick's own, then folders and imports (replacing
+    //    playlists of the same name).
+    let valid: std::collections::HashSet<u32> = rows.iter().map(|r| r.id).collect();
+    let mut nodes: Vec<pdb::Node> = dst_existing.as_ref().map(|e| e.nodes.clone()).unwrap_or_default();
+    let mut entries: BTreeMap<u32, Vec<u32>> = dst_existing
+        .as_ref()
+        .map(|e| e.entries.iter().map(|(p, ts)| (*p, ts.iter().copied().filter(|t| valid.contains(t)).collect())).collect())
+        .unwrap_or_default();
+    let mut wanted: Vec<(String, Vec<u32>)> = vec![];
+    if opts.folder_playlists {
+        let mut by_folder: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+        for t in tracks.iter().filter(|t| !t.folder.is_empty()) {
+            if let Some(id) = id_of.get(&t.id) {
+                by_folder.entry(t.folder.clone()).or_default().push(*id);
+            }
+        }
+        wanted.extend(by_folder);
+    }
+    for pl in playlists.iter().filter(|p| p.source != "folder" && p.source != "stick") {
+        wanted.push((pl.name.clone(), pl.track_ids.iter().filter_map(|i| id_of.get(i).copied()).collect()));
+    }
+    for (name, ids) in wanted {
+        if ids.is_empty() {
+            continue;
+        }
+        let existing = nodes.iter().find(|n| !n.is_folder && n.parent_id == 0 && n.name.eq_ignore_ascii_case(&name)).map(|n| n.id);
+        let node_id = existing.unwrap_or_else(|| {
+            let id = nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+            let order = nodes.iter().filter(|n| n.parent_id == 0).count() as u32;
+            nodes.push(pdb::Node { id, parent_id: 0, sort_order: order, is_folder: false, name: name.clone() });
+            id
+        });
+        // Keep the order the stick had, add new tracks at the end.
+        let mut list: Vec<u32> = entries.get(&node_id).cloned().unwrap_or_default().into_iter().filter(|i| ids.contains(i)).collect();
+        for i in ids {
+            if !list.contains(&i) {
+                list.push(i);
+            }
+        }
+        entries.insert(node_id, list);
+    }
+
+    let export = pdb::Export {
+        tracks: rows,
+        artists: artists.rows,
+        albums,
+        genres: genres.rows,
+        labels: labels.rows,
+        keys: keys.rows,
+        artwork: artwork_rows,
+        nodes,
+        entries: entries.into_iter().collect(),
+    };
+    let bytes = pdb::write(&export)?;
+    let backup_dir = backup(&dst_root, opts.retire_one_library)?;
+    let rb = dst_root.join("PIONEER/rekordbox");
+    std::fs::create_dir_all(&rb).map_err(|e| e.to_string())?;
+    let tmp = rb.join("export.pdb.deckprep-tmp");
+    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, rb.join("export.pdb")).map_err(|e| e.to_string())?;
+    progress(Progress { stage: "done".into(), done: 1, total: 1, current: String::new() });
+
+    let errors = errors.into_inner().unwrap();
+    Ok(Report {
+        tracks: export.tracks.len(),
+        analysed: prepared.values().filter(|p| p.analysed_now).count(),
+        tags_written: prepared.values().filter(|p| p.tags_written).count(),
+        copied: prepared.values().filter(|p| p.copied).count(),
+        converted: prepared.values().filter(|p| p.converted).count(),
+        playlists: export.nodes.iter().filter(|n| !n.is_folder).count(),
+        errors,
+        backup: backup_dir.map(|d| d.to_string_lossy().to_string()),
+        destination: dst_root.to_string_lossy().to_string(),
+    })
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::render_pattern;
+    use crate::model::Tags;
+
+    #[test]
+    fn fills_and_drops_empty_fields() {
+        let t = Tags { artist: "Genex".into(), title: "Figura".into(), key: "6A".into(), bpm: Some(144.2), ..Default::default() };
+        assert_eq!(render_pattern("{artist} - {title}", &t), "Genex - Figura");
+        assert_eq!(render_pattern("{bpm} {key} {artist} - {title} [{label}]", &t), "144 6A Genex - Figura");
+        assert_eq!(render_pattern("{track} - {artist} - {title}", &t), "Genex - Figura");
+        assert_eq!(render_pattern("{genre}/{artist}", &t), "/Genex");
+    }
+}

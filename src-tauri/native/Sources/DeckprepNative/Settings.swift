@@ -1,0 +1,703 @@
+// The Settings window on macOS: a real NSTabViewController with toolbar tabs (SF Symbols)
+// and SwiftUI grouped forms, so every tab, switch and pop-up is Apple's own control.
+import AppKit
+import SwiftUI
+
+// MARK: - Model
+
+final class SettingsModel: ObservableObject {
+    @Published var s: [String: Any] = [:]
+    @Published var secrets: Set<String> = []
+    @Published var version = ""
+    @Published var glassSupported = false
+    @Published var cacheSize: Int64 = -1
+
+    func load(_ v: [String: Any]) {
+        if let s = v["settings"] as? [String: Any] { self.s = s }
+        if let sec = v["secrets"] as? [String] { secrets = Set(sec) }
+        if let ver = v["version"] as? String { version = ver }
+        if let g = v["glassSupported"] as? Bool { glassSupported = g }
+        if let c = v["cacheSize"] as? NSNumber { cacheSize = c.int64Value }
+    }
+
+    private func commit() { send("settings", s) }
+
+    func bool(_ k: String) -> Binding<Bool> {
+        Binding(get: { (self.s[k] as? Bool) ?? false }, set: { self.s[k] = $0; self.commit() })
+    }
+    func str(_ k: String) -> Binding<String> {
+        Binding(get: { (self.s[k] as? String) ?? "" }, set: { self.s[k] = $0; self.commit() })
+    }
+    func num(_ k: String) -> Binding<Double> {
+        Binding(get: { (self.s[k] as? NSNumber)?.doubleValue ?? 0 }, set: { self.s[k] = $0; self.commit() })
+    }
+    var output: [String: Any] { s["output"] as? [String: Any] ?? [:] }
+    func setOutput(_ k: String, _ v: Any) {
+        var o = output
+        o[k] = v
+        s["output"] = o
+        commit()
+    }
+    func outStr(_ k: String) -> Binding<String> {
+        Binding(get: { (self.output[k] as? String) ?? "" }, set: { self.setOutput(k, $0) })
+    }
+    /// A nullable number shown as a pop-up: "keep" stands for null.
+    func outOptional(_ k: String) -> Binding<String> {
+        Binding(get: { (self.output[k] as? NSNumber).map { "\($0.intValue)" } ?? "keep" },
+                set: { self.setOutput(k, $0 == "keep" ? NSNull() : (Int($0) ?? 0) as Any) })
+    }
+    func has(_ secret: String) -> Bool { secrets.contains(secret) }
+}
+
+// MARK: - Rows
+
+final class TextBox: ObservableObject { @Published var value = "" }
+
+private struct Secret: View {
+    let name: String
+    let title: String
+    var prompt = ""
+    @ObservedObject var model: SettingsModel
+    @StateObject private var box = TextBox()
+    private var value: String { box.value }
+
+    var body: some View {
+        LabeledContent {
+            HStack {
+                SecureField(title, text: $box.value, prompt: Text(model.has(name) ? "Saved in your keychain" : (prompt.isEmpty ? "Paste your key" : prompt)))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 240)
+                    .onSubmit(save)
+                if !value.isEmpty {
+                    Button("Save", action: save)
+                } else if model.has(name) {
+                    Button("Remove") { send("secret", ["name": name, "value": ""]) }
+                }
+            }
+        } label: {
+            Text(title)
+        }
+    }
+
+    private func save() {
+        send("secret", ["name": name, "value": value.trimmingCharacters(in: .whitespacesAndNewlines)])
+        box.value = ""
+    }
+}
+
+private func hint(_ text: String) -> some View {
+    Text(text).font(.callout).foregroundStyle(.secondary)
+}
+
+private func pane<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    Form { content() }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .frame(width: 600)
+        .fixedSize(horizontal: false, vertical: true)
+}
+
+/// A naming pattern with a menu of fields and a live example.
+private struct PatternField: View {
+    let title: String, key: String
+    @ObservedObject var m: SettingsModel
+    static let fields: [(String, String)] = [
+        ("artist", "Artist"), ("title", "Title"), ("remixer", "Remixer"), ("album", "Album"), ("albumArtist", "Album Artist"),
+        ("genre", "Genre"), ("label", "Label"), ("year", "Year"), ("track", "Track Number"), ("bpm", "BPM"), ("key", "Key"),
+    ]
+    static let example = ["artist": "Genex", "title": "Figura", "remixer": "", "album": "Figura EP", "albumArtist": "Genex",
+                          "genre": "Techno", "label": "Ritmo", "year": "2026", "track": "01", "bpm": "144", "key": "6A"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TextField(title, text: m.str(key))
+                Menu {
+                    ForEach(Self.fields, id: \.0) { f in
+                        Button(f.1) { m.str(key).wrappedValue += "{\(f.0)}" }
+                    }
+                } label: { Image(systemName: "plus") }
+                .menuStyle(.button)
+                .fixedSize()
+                .help("Add a field")
+            }
+            Text("For example: \(preview)").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var preview: String {
+        var out = (m.s[key] as? String) ?? ""
+        for (k, v) in Self.example { out = out.replacingOccurrences(of: "{\(k)}", with: v) }
+        return key == "filePattern" ? out + ".mp3" : out
+    }
+}
+
+// MARK: - Panes
+
+private struct SavingSection: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        Section("Saving") {
+            Picker(selection: Binding(
+                get: { m.s["destination"] is String ? "folder" : "inplace" },
+                set: { v in
+                    if v == "inplace" { m.s["destination"] = NSNull(); send("settings", m.s) } else { GeneralPane.chooseFolder(m) }
+                })) {
+                Text("Open stick or folder").tag("inplace")
+                Text("Another folder…").tag("folder")
+            } label: {
+                Text("Save changes to")
+                hint((m.s["destination"] as? String) ?? "The stick or folder that’s open. Its library is backed up first.")
+            }
+            if m.s["destination"] is String {
+                Picker("Folders", selection: m.str("layout")) {
+                    Text("As they are").tag("keepFolders")
+                    Text("Artist / Album").tag("artistAlbum")
+                    Text("Custom").tag("custom")
+                }
+                if (m.s["layout"] as? String) == "custom" {
+                    PatternField(title: "Folder pattern", key: "folderPattern", m: m)
+                }
+            }
+            Toggle(isOn: m.bool("folderPlaylists")) {
+                Text("Playlists from folders")
+                hint("One playlist per top-level folder, to browse on the player.")
+            }
+            Toggle(isOn: m.bool("retireOneLibrary")) {
+                Text("Set rekordbox’s newer library aside")
+                hint("Newer players read exportLibrary.db first. Moving it into the backup makes them read this app’s library.")
+            }
+        }
+    }
+}
+
+private struct NamingSection: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        Section {
+            Toggle(isOn: m.bool("rename")) {
+                Text("Rename files after their tags")
+                hint("Files without a title keep their name.")
+            }
+            if (m.s["rename"] as? Bool) == true {
+                PatternField(title: "File name", key: "filePattern", m: m)
+            }
+        } header: { Text("Naming") }
+    }
+}
+
+private struct TagsSection: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        Section("Tags") {
+            Toggle(isOn: m.bool("writeTags")) {
+                Text("Write tags into files")
+                hint("Title, artist, album, BPM, key and the rest, in the file itself.")
+            }
+            Toggle("Embed covers", isOn: m.bool("embedArtwork"))
+            Picker("Key notation", selection: m.str("keyNotation")) {
+                Text("Camelot (8A)").tag("camelot")
+                Text("Musical (Am)").tag("musical")
+            }
+        }
+    }
+}
+
+private struct AppearanceSection: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        Section("Appearance") {
+            Toggle(isOn: m.bool("glass")) {
+                Text("Liquid Glass")
+                hint(m.glassSupported ? "Glass behind the sidebar and toolbar. Turn it off for a solid window." : "Needs macOS 26 or later.")
+            }
+            .disabled(!m.glassSupported)
+            Picker("Theme", selection: m.str("theme")) {
+                Text("System").tag("system")
+                Text("Light").tag("light")
+                Text("Dark").tag("dark")
+            }
+        }
+    }
+}
+
+struct GeneralPane: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        pane {
+            SavingSection(m: m)
+            NamingSection(m: m)
+            TagsSection(m: m)
+            AppearanceSection(m: m)
+        }
+    }
+
+    static func chooseFolder(_ m: SettingsModel) {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.canCreateDirectories = true
+        p.prompt = "Choose"
+        p.message = "Choose where to save"
+        let done: (NSApplication.ModalResponse) -> Void = { r in
+            if r == .OK, let url = p.url { m.s["destination"] = url.path; send("settings", m.s) }
+            m.objectWillChange.send()
+        }
+        if let w = SettingsController.shared.window { p.beginSheetModal(for: w, completionHandler: done) } else { done(p.runModal()) }
+    }
+}
+
+struct FormatPane: View {
+    @ObservedObject var m: SettingsModel
+    static let hints = [
+        "keep": "Every file stays in its own format.",
+        "flac": "Lossless, about half the size of WAV. Needs a CDJ-2000NXS2, CDJ-3000, XDJ-1000MK2 or newer.",
+        "wav": "Lossless and plays on every CDJ. Some players don’t show WAV tags.",
+        "aiff": "Lossless, plays on every CDJ, and keeps tags and covers well.",
+        "mp3": "Smallest files and plays everywhere, with some loss of quality.",
+    ]
+    var body: some View {
+        let format = (m.output["format"] as? String) ?? "keep"
+        pane {
+            Section {
+                Picker(selection: m.outStr("format")) {
+                    Text("Keep each file’s").tag("keep")
+                    Divider()
+                    Text("FLAC").tag("flac")
+                    Text("AIFF").tag("aiff")
+                    Text("WAV").tag("wav")
+                    Text("MP3").tag("mp3")
+                } label: {
+                    Text("Format")
+                    hint(Self.hints[format] ?? "")
+                }
+                if format == "mp3" {
+                    Picker("Quality", selection: m.outStr("mp3")) {
+                        Text("320 kbps").tag("cbr320")
+                        Text("256 kbps").tag("cbr256")
+                        Text("192 kbps").tag("cbr192")
+                        Text("V0 (about 245 kbps)").tag("v0")
+                        Text("V2 (about 190 kbps)").tag("v2")
+                    }
+                } else {
+                    Picker("Bit depth", selection: m.outOptional("bitDepth")) {
+                        Text("Same as source").tag("keep")
+                        Text("16-bit").tag("16")
+                        Text("24-bit").tag("24")
+                    }
+                }
+                Picker(selection: m.outOptional("sampleRate")) {
+                    Text("Same as source").tag("keep")
+                    Text("44.1 kHz").tag("44100")
+                    Text("48 kHz").tag("48000")
+                    if format != "mp3" { Text("96 kHz").tag("96000") }
+                } label: {
+                    Text("Sample rate")
+                    hint("Older players go up to 48 kHz; the CDJ-2000NXS2 and CDJ-3000 up to 96 kHz.")
+                }
+                Toggle(isOn: Binding(get: { (m.output["convertLossy"] as? Bool) ?? false }, set: { m.setOutput("convertLossy", $0) })) {
+                    Text("Also convert MP3 and AAC")
+                    hint("They don’t sound better as FLAC or WAV, only bigger.")
+                }
+                .disabled(format == "keep")
+            } header: {
+                Text("One format for every file")
+            } footer: {
+                hint("Converted files get their tags and cover again. On the open stick, the converted file replaces the original.")
+            }
+        }
+    }
+}
+
+struct AnalysisPane: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        pane {
+            Section("Tempo") {
+                LabeledContent {
+                    TextField("Lowest BPM", value: m.num("minBpm"), format: .number).labelsHidden().frame(width: 70).multilineTextAlignment(.trailing)
+                } label: { Text("Lowest BPM"); hint("Slower results are doubled.") }
+                LabeledContent {
+                    TextField("Highest BPM", value: m.num("maxBpm"), format: .number).labelsHidden().frame(width: 70).multilineTextAlignment(.trailing)
+                } label: { Text("Highest BPM"); hint("Faster results are halved.") }
+                Toggle(isOn: m.bool("roundBpm")) {
+                    Text("Round to whole BPM")
+                    hint("127.98 becomes 128 when it’s that close, so grids don’t drift.")
+                }
+            }
+        }
+    }
+}
+
+struct MusicService {
+    let id: String, name: String, detail: String
+    /// Settings keys for a client ID and the keychain name of its secret; nil when nothing is needed.
+    var idKey: String? = nil, secret: String? = nil
+    var signup: String? = nil, steps: String = ""
+    var available = true
+}
+
+let musicServices: [MusicService] = [
+    .init(id: "spotify", name: "Spotify", detail: "Public playlists of up to 100 tracks work without an account.", idKey: "spotifyClientId", secret: "spotifyClientSecret",
+          signup: "https://developer.spotify.com/dashboard", steps: "Create an app in the Spotify developer dashboard. Any name and website will do. Copy its Client ID and Client secret here."),
+    .init(id: "deezer", name: "Deezer", detail: "Playlists, albums and matching. No account needed."),
+    .init(id: "applemusic", name: "Apple Music", detail: "Matching and covers. No account needed."),
+    .init(id: "soundcloud", name: "SoundCloud", detail: "Playlists need your own SoundCloud app.", idKey: "soundcloudClientId", secret: "soundcloudClientSecret",
+          signup: "https://soundcloud.com/you/apps", steps: "Register an app on SoundCloud, then copy its Client ID and Client secret here."),
+    .init(id: "tidal", name: "TIDAL", detail: "Not supported yet.", available: false),
+    .init(id: "qobuz", name: "Qobuz", detail: "Not supported yet.", available: false),
+]
+
+final class Connecting: ObservableObject { @Published var service: MusicService? }
+
+private struct ServiceRow: View {
+    let service: MusicService
+    @ObservedObject var m: SettingsModel
+    @ObservedObject var connecting: Connecting
+
+    var connected: Bool {
+        guard let k = service.idKey, let sec = service.secret else { return false }
+        return !((m.s[k] as? String) ?? "").isEmpty && m.has(sec)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            BrandTile(id: service.id).opacity(service.available ? 1 : 0.45)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(service.name)
+                Text(connected ? "Connected with your app." : service.detail).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if service.idKey != nil {
+                if connected {
+                    Label("Connected", systemImage: "checkmark.circle.fill").labelStyle(.iconOnly).foregroundStyle(.green).help("Connected")
+                    Button("Edit…") { connecting.service = service }
+                } else {
+                    Button("Connect…") { connecting.service = service }
+                }
+            } else if service.available {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary).help("Ready")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct ConnectSheet: View {
+    let service: MusicService
+    @ObservedObject var m: SettingsModel
+    let done: () -> Void
+    @StateObject private var secret = TextBox()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                BrandTile(id: service.id, size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Connect \(service.name)").font(.title3.weight(.semibold))
+                    Text(service.steps).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let url = service.signup.flatMap(URL.init(string:)) {
+                Button { NSWorkspace.shared.open(url) } label: { Label("Open \(service.name) for Developers", systemImage: "arrow.up.right.square") }
+            }
+            Form {
+                TextField("Client ID", text: m.str(service.idKey ?? ""))
+                SecureField("Client secret", text: $secret.value, prompt: Text(m.has(service.secret ?? "") ? "Saved in your keychain" : ""))
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .frame(height: 120)
+            HStack {
+                if m.has(service.secret ?? "") {
+                    Button("Disconnect", role: .destructive) {
+                        m.s[service.idKey ?? ""] = ""
+                        send("settings", m.s)
+                        send("secret", ["name": service.secret ?? "", "value": ""])
+                        done()
+                    }
+                }
+                Spacer()
+                Button("Cancel", action: done).keyboardShortcut(.cancelAction)
+                Button("Done") {
+                    if !secret.value.isEmpty { send("secret", ["name": service.secret ?? "", "value": secret.value.trimmingCharacters(in: .whitespacesAndNewlines)]) }
+                    done()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+}
+
+struct ServicesPane: View {
+    @ObservedObject var m: SettingsModel
+    @StateObject private var connecting = Connecting()
+    var body: some View {
+        pane {
+            Section {
+                ForEach(musicServices, id: \.id) { ServiceRow(service: $0, m: m, connecting: connecting) }
+            } header: { Text("Music services") } footer: {
+                hint("Import a playlist with File → Import Playlist and a link from any connected service.")
+            }
+            Section {
+                Picker(selection: Binding(get: { String(format: "%g", (m.s["autoApplyScore"] as? NSNumber)?.doubleValue ?? 0.95) },
+                                          set: { m.s["autoApplyScore"] = Double($0) ?? 0.95; send("settings", m.s) })) {
+                    Text("Never").tag("1.01")
+                    Text("95% sure").tag("0.95")
+                    Text("90% sure").tag("0.9")
+                    Text("80% sure").tag("0.8")
+                } label: { Text("Fill in matches"); hint("Find Info searches Deezer and Apple Music. A match this sure is filled in for you to review.") }
+            } header: { Text("Matching") }
+        }
+        .sheet(isPresented: Binding(get: { connecting.service != nil }, set: { if !$0 { connecting.service = nil } })) {
+            if let s = connecting.service { ConnectSheet(service: s, m: m) { connecting.service = nil } }
+        }
+    }
+}
+
+struct AIProvider {
+    let id: String, name: String, secret: String?, model: String, url: String, note: String
+}
+
+let aiProviders: [AIProvider] = [
+    .init(id: "apple", name: "Apple Intelligence", secret: nil, model: "", url: "", note: "Runs on this Mac with Apple’s on-device model. No key, and nothing leaves your computer."),
+    .init(id: "claude", name: "Claude", secret: "anthropicApiKey", model: "claude-opus-5-6", url: "", note: "Key from platform.claude.com. Claude Opus 5.6 needs 30-day data retention; use claude-opus-5-5 under zero data retention."),
+    .init(id: "openai", name: "ChatGPT", secret: "openaiApiKey", model: "gpt-5", url: "https://api.openai.com/v1", note: "Key from platform.openai.com."),
+    .init(id: "gemini", name: "Gemini", secret: "geminiApiKey", model: "gemini-2.5-flash", url: "https://generativelanguage.googleapis.com/v1beta/openai", note: "Key from aistudio.google.com."),
+    .init(id: "mistral", name: "Mistral", secret: "mistralApiKey", model: "mistral-medium-latest", url: "https://api.mistral.ai/v1", note: "Key from console.mistral.ai, the same one Mistral Vibe uses."),
+    .init(id: "ollama", name: "Ollama (on this Mac)", secret: nil, model: "llama3.2", url: "http://localhost:11434/v1", note: "Runs on this Mac. Nothing leaves your computer."),
+    .init(id: "lmstudio", name: "LM Studio (on this Mac)", secret: nil, model: "", url: "http://localhost:1234/v1", note: "Start the server in LM Studio’s Developer tab. Nothing leaves your computer."),
+    .init(id: "omlx", name: "oMLX (on this Mac)", secret: "omlxApiKey", model: "", url: "http://127.0.0.1:8000/v1", note: "Runs on this Mac with MLX. The key is in oMLX’s settings; the model is the name oMLX lists. Nothing leaves your computer."),
+    .init(id: "custom", name: "Other (OpenAI-compatible)", secret: "customApiKey", model: "", url: "", note: "Any server that speaks the OpenAI chat API, such as OpenRouter, Groq or a local agent."),
+]
+
+struct AIPane: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        let id = (m.s["aiProvider"] as? String) ?? "apple"
+        let p = aiProviders.first { $0.id == id } ?? aiProviders[0]
+        pane {
+            Section {
+                Picker(selection: Binding(get: { id }, set: { v in
+                    let n = aiProviders.first { $0.id == v } ?? aiProviders[0]
+                    m.s["aiProvider"] = v
+                    m.s["aiModel"] = n.model
+                    m.s["aiBaseUrl"] = n.url
+                    send("settings", m.s)
+                })) {
+                    ForEach(aiProviders, id: \.id) { Text($0.name).tag($0.id) }
+                } label: {
+                    HStack(spacing: 12) {
+                        BrandTile(id: id)
+                        Text("Provider")
+                    }
+                }
+                if let secret = p.secret {
+                    Secret(name: secret, title: "API key", model: m)
+                }
+                if id == "custom" || id == "ollama" || id == "lmstudio" || id == "omlx" {
+                    TextField("Server", text: m.str("aiBaseUrl"), prompt: Text("http://localhost:8080/v1"))
+                }
+                if id == "apple" {
+                    LabeledContent("Status") {
+                        let st = appleAIStatus()
+                        Label(st.isEmpty ? "Ready" : st, systemImage: st.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle")
+                            .foregroundStyle(st.isEmpty ? Color.green : Color.secondary)
+                    }
+                } else {
+                TextField("Model", text: m.str("aiModel"), prompt: Text(p.model.isEmpty ? "Model name" : p.model))
+                }
+                LabeledContent("Connection") {
+                    Button("Test") { send("action", ["id": "testAi"]) }
+                }
+            } header: {
+                Text("AI for Fix Names")
+            } footer: {
+                hint("\(p.note) Optional: tempo, key and matching work without it. Fix Names sends file names and tags, never audio.")
+            }
+        }
+    }
+}
+
+struct PrivacyPane: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        pane {
+            Section {
+                Toggle(isOn: m.bool("online")) {
+                    Text("Look up details online")
+                    hint("Find Info sends artist and title to Deezer and Apple Music. Playlist links go to Spotify or SoundCloud.")
+                }
+                Toggle(isOn: m.bool("checkUpdates")) {
+                    Text("Check for updates")
+                    hint("Asks GitHub for a new version when the app starts.")
+                }
+            } header: { Text("Online") } footer: {
+                HStack(spacing: 4) {
+                    hint("Tempo, key and waveforms are always worked out on this computer. No account, analytics or tracking.")
+                    Button("What leaves your computer") { send("action", ["id": "privacyHelp"]) }.buttonStyle(.link).font(.callout)
+                }
+            }
+            Section("Saved on this computer") {
+                LabeledContent {
+                    Button("Remove All…") { confirmForget() }.disabled(m.secrets.isEmpty)
+                } label: {
+                    Text("Keys and passwords")
+                    hint(m.secrets.isEmpty ? "None saved." : "\(m.secrets.count) in your keychain.")
+                }
+                LabeledContent {
+                    Button("Empty Cache") { send("action", ["id": "clearCache"]) }.disabled(m.cacheSize == 0)
+                } label: {
+                    Text("Cover and lookup cache")
+                    hint(m.cacheSize < 0 ? "Covers and results kept to save time." : m.cacheSize == 0 ? "Empty." : "\(ByteCountFormatter.string(fromByteCount: m.cacheSize, countStyle: .file)) of covers and results.")
+                }
+            }
+            Section {
+                LabeledContent("Backups before every Apply") {
+                    Label("Always on", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+                }
+            } header: { Text("Your stick") } footer: {
+                hint("Each Apply first copies the stick’s library to PIONEER/DECKPREP/backup-…, and files are written under a temporary name before they replace the original.")
+            }
+        }
+    }
+
+    private func confirmForget() {
+        let a = NSAlert()
+        a.messageText = "Remove all saved keys?"
+        a.informativeText = "The API keys and client secrets you saved are removed from your keychain. You can add them again later."
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Remove").hasDestructiveAction = true
+        a.addButton(withTitle: "Cancel")
+        if let w = SettingsController.shared.window {
+            a.beginSheetModal(for: w) { if $0 == .alertFirstButtonReturn { send("action", ["id": "forgetSecrets"]) } }
+        }
+    }
+}
+
+struct UpdatesPane: View {
+    @ObservedObject var m: SettingsModel
+    var body: some View {
+        pane {
+            Section {
+                LabeledContent("Version", value: m.version)
+                Toggle(isOn: m.bool("checkUpdates")) { Text("Check automatically"); hint("When the app starts.") }
+                LabeledContent("Check now") { Button("Check for Updates") { send("action", ["id": "checkUpdates"]) } }
+            } header: { Text("Updates") } footer: {
+                hint("New releases come from GitHub, signed, and install only when you say so.")
+            }
+        }
+    }
+}
+
+// MARK: - Window
+
+final class SettingsController: NSObject, NSWindowDelegate {
+    static let shared = SettingsController()
+    let model = SettingsModel()
+    var window: NSWindow?
+    private var tabs: PaneTabs?
+
+    static let panes: [(id: String, label: String, symbol: String)] = [
+        ("general", "General", "gearshape"),
+        ("output", "File Format", "waveform"),
+        ("analysis", "Analysis", "metronome"),
+        ("services", "Services", "link"),
+        ("ai", "AI", "sparkles"),
+        ("privacy", "Privacy", "hand.raised"),
+        ("updates", "Updates", "arrow.triangle.2.circlepath"),
+    ]
+
+    func update(_ v: [String: Any]) { model.load(v) }
+
+    func show(_ v: [String: Any], pane: String) {
+        model.load(v)
+        if window == nil { build() }
+        if let i = Self.panes.firstIndex(where: { $0.id == pane }) { tabs?.selectedTabViewItemIndex = i }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func paneView(_ id: String) -> AnyView { view(for: id) }
+
+    private func view(for id: String) -> AnyView {
+        switch id {
+        case "output": AnyView(FormatPane(m: model))
+        case "analysis": AnyView(AnalysisPane(m: model))
+        case "services": AnyView(ServicesPane(m: model))
+        case "ai": AnyView(AIPane(m: model))
+        case "privacy": AnyView(PrivacyPane(m: model))
+        case "updates": AnyView(UpdatesPane(m: model))
+        default: AnyView(GeneralPane(m: model))
+        }
+    }
+
+    private func build() {
+        let t = PaneTabs()
+        t.tabStyle = .toolbar
+        for p in Self.panes {
+            let host = NSHostingController(rootView: view(for: p.id))
+            host.title = p.label
+            host.sizingOptions = [.preferredContentSize]
+            let item = NSTabViewItem(viewController: host)
+            item.label = p.label
+            item.image = NSImage(systemSymbolName: p.symbol, accessibilityDescription: p.label)
+            item.identifier = p.id
+            t.addTabViewItem(item)
+        }
+        let w = NSWindow(contentViewController: t)
+        w.styleMask = [.titled, .closable]
+        w.toolbarStyle = .preference
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.center()
+        w.setFrameAutosaveName("DeckprepSettings")
+        tabs = t
+        window = w
+        t.fit(animated: false)
+    }
+
+    func windowWillClose(_ notification: Notification) {}
+}
+
+/// Tabs that title the window after the pane and resize it to fit, as System Settings-era prefs do.
+final class PaneTabs: NSTabViewController {
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        fit(animated: true)
+    }
+
+    func fit(animated: Bool) {
+        guard let w = view.window, let item = tabView.selectedTabViewItem, let vc = item.viewController else { return }
+        w.title = item.label
+        let size = vc.preferredContentSize.height > 0 ? vc.preferredContentSize : vc.view.fittingSize
+        let maxH = (w.screen?.visibleFrame.height ?? 900) * 0.85
+        let content = NSSize(width: max(size.width, 600), height: min(max(size.height, 120), maxH))
+        var frame = w.frameRect(forContentRect: NSRect(origin: .zero, size: content))
+        frame.origin = NSPoint(x: w.frame.minX, y: w.frame.maxY - frame.height)
+        w.setFrame(frame, display: true, animate: animated)
+    }
+}
+
+/// Lays out one pane in a window and returns its size. For `swift run PaneProbe`.
+@MainActor
+public func probePane(_ id: String) -> NSSize {
+    setvbuf(stdout, nil, _IONBF, 0)
+    let root: AnyView
+    switch id {
+    case "text": root = AnyView(Text("x"))
+    case "form": root = AnyView(Form { Text("x") })
+    case "grouped": root = AnyView(Form { Section("A") { Text("x") } }.formStyle(.grouped))
+    case "pane": root = AnyView(pane { Section("A") { Text("x") } })
+    default: root = SettingsController.shared.paneView(id)
+    }
+    let host = NSHostingController(rootView: root)
+    host.sizingOptions = [.preferredContentSize]
+    let w = NSWindow(contentViewController: host)
+    w.layoutIfNeeded()
+    return host.view.fittingSize
+}
