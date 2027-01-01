@@ -26,7 +26,11 @@ function track(i: number): TrackItem {
     fileName: `${String(i).padStart(2, "0")} ${artist} - ${title}.mp3`, folder: i % 2 ? "Groovy" : "House", status,
     info: { duration: 200 + i * 7, bitrate: 320, sampleRate: 44100, bitDepth: 16, size: 9_000_000 + i * 1000, format: i % 5 === 0 ? "flac" : "mp3", lossless: i % 5 === 0 },
     current, proposed: status === "ready" && i % 2 ? current : proposed, currentArt: null, proposedArt: null,
-    analysis: { bpm, gridStart: 0.112, key, beatConfidence: 0.8, keyConfidence: 0.3, lufs: -8.4, energy: 2 + ((i * 3) % 8), duration: 200 + i * 7 },
+    analysis: { bpm, gridStart: 0.112, key, beatConfidence: 0.8, keyConfidence: 0.3, lufs: -8.4, energy: 2 + ((i * 3) % 8), duration: 200 + i * 7, peakDb: i % 4 === 0 ? 0 : -0.8, issues: [
+      ...(i % 7 === 0 ? [{ kind: "clipping" as const, text: "Clips in 212 places: the master will distort." }] : []),
+      ...(i % 11 === 0 ? [{ kind: "fakeLossless" as const, text: "Cut off at 16 kHz: this was an MP3 before." }] : []),
+      ...(i % 9 === 0 ? [{ kind: "leadingSilence" as const, text: "4.2 s of silence before the first beat." }] : []),
+    ] },
     favorite: i % 5 === 1, currentFavorite: i % 5 === 1,
     candidates: i % 3 === 0 ? [{ source: "deezer", tags: proposed, duration: 200, artworkUrl: null, score: 0.93, url: null }, { source: "itunes", tags: proposed, duration: 201, artworkUrl: null, score: 0.74, url: null }] : [],
     pdbId: status === "new" ? null : i, fixExtension: i === 5 ? "m4a" : null, convertTo: i % 5 === 0 ? "FLAC 16-bit 44.1 kHz" : null, skip: i === 9, error: i === 11 ? "Couldn't decode: unexpected end of file" : null,
@@ -56,13 +60,16 @@ const settings: SettingsView = {
     filePattern: "{artist} - {title}",
     folderPattern: "{genre}/{artist}", theme: "system", accent: "system", checkUpdates: false, glass: true, online: true,
     spotifyClientId: "", soundcloudClientId: "", soundcloudProfile: "", recent: ["/Volumes/STICK"],
+    planner: true, columns: ["album", "genre", "bpm", "key", "energy", "lufs", "duration", "format"], inspectorHidden: [], links: new URLSearchParams(location.search).has("linked") ? [{ a: "s1", b: "s2", aName: "STICK", bName: "BACKUP", synced: null }] : [],
   },
 };
 
 const handlers: Record<string, (a: Record<string, unknown>) => unknown> = {
   get_settings: () => settings,
   save_settings: (a) => ((settings.settings = a.settings as SettingsView["settings"]), library),
-  list_volumes: () => [{ path: "/Volumes/STICK", name: "STICK", hasExport: true }, { path: "/Volumes/BACKUP", name: "BACKUP", hasExport: false }],
+  list_volumes: () => [{ path: "/Volumes/STICK", name: "STICK", hasExport: true, stickId: "s1" }, { path: "/Volumes/BACKUP", name: "BACKUP", hasExport: false, stickId: "s2" }],
+  sync_plan: () => ({ copy: [3, 12], bytes: [31_000_000, 142_000_000], remove: [0, 1], conflicts: [] }),
+  sync_sticks: () => new Promise((r) => setTimeout(() => r({ copied: [3, 12], removed: [0, 1], playlists: [1, 2], planned: 4, conflicts: [], errors: [] }), 800)),
   cache_size: () => 48_300_000,
   clear_cache: () => 48_300_000,
   forget_secrets: () => null,
@@ -106,6 +113,10 @@ const handlers: Record<string, (a: Record<string, unknown>) => unknown> = {
     return { tracks: list.map((t) => ({ ...t })), skipped: [] };
   },
   trash_tracks: (a) => ((library.tracks = library.tracks.filter((t) => !(a.ids as string[]).includes(t.id))), library),
+  apply_changes: () =>
+    new Promise((r) =>
+      setTimeout(() => r({ tracks: library.tracks.length, analysed: 29, tagsWritten: 12, copied: 0, converted: 4, playlists: 3, engineTracks: null, errors: [["/Groovy/11.mp3", "Couldn't decode: unexpected end of file"]], notes: [], backup: "PIONEER/DECKPREP/backup-1", destination: "/Volumes/STICK" }), 1500),
+    ),
   restore_session: () => library,
   discard_session: () => library,
   update_track: (a) => {
@@ -192,6 +203,13 @@ export function installMock() {
     transformCallback: () => ++n,
     invoke: async (cmd: string, args: Record<string, unknown>) => {
       if (cmd === "plugin:menu|new") return [++n, `mock-${n}`];
+      // Dialogs: a yes/no asks through the browser's own confirm.
+      if (cmd === "plugin:dialog|message") {
+        const d = args as { title?: string; message?: string; buttons?: { OkCancelCustom?: [string, string] } | string };
+        const yes = window.confirm(`${d.title ?? ""}\n\n${d.message ?? ""}`);
+        const custom = typeof d.buttons === "object" ? d.buttons.OkCancelCustom : undefined;
+        return yes ? (custom?.[0] ?? "Ok") : (custom?.[1] ?? "Cancel");
+      }
       if (cmd.startsWith("plugin:")) return cmd.endsWith("listen") ? ++n : null;
       const h = handlers[cmd];
       if (!h) throw `mock: ${cmd} not available in the browser`;

@@ -6,8 +6,9 @@ import { player, usePlayer } from "../../player";
 import { popupMenu } from "../../contextMenu";
 import { Icon, StatusDot, type Tone } from "../atoms";
 import { CoverArt } from "../molecules";
+import { COLUMN_CHOICES, DEFAULT_COLUMNS, type ColumnKey } from "../../columns";
 
-type SortKey = "status" | "title" | "artist" | "album" | "genre" | "bpm" | "key" | "energy" | "lufs" | "duration" | "format";
+type SortKey = "status" | "title" | "artist" | ColumnKey;
 
 interface Props {
   tracks: TrackItem[];
@@ -21,6 +22,12 @@ interface Props {
   flash?: Set<string>;
   group?: GroupBy;
   onFavorite?: (t: TrackItem) => void;
+  /** The optional columns shown (Settings → columns); the defaults when not given. */
+  columns?: string[];
+  /** The header's menu changed which columns show. */
+  onColumns?: (columns: string[]) => void;
+  /** Scrolls this track into view, each time `n` changes. */
+  reveal?: { id: string; n: number };
 }
 
 const NEED: Record<string, { tone: Tone; label: string; rank: number }> = {
@@ -61,24 +68,29 @@ const COLUMNS: Column[] = [
   { key: "title", label: "Title", width: "minmax(0, 2.6fr)" },
   { key: "artist", label: "Artist", width: "minmax(0, 1.5fr)" },
   { key: "album", label: "Album", width: "minmax(0, 1.4fr)", className: "cell--album", optional: true, hideBelow: 820 },
+  { key: "albumArtist", label: "Album Artist", width: "minmax(0, 1.2fr)", optional: true, hideBelow: 860 },
+  { key: "remixer", label: "Remixer", width: "minmax(0, 1fr)", optional: true, hideBelow: 860 },
   { key: "genre", label: "Genre", width: "minmax(0, 1fr)", className: "cell--genre", optional: true, hideBelow: 980 },
+  { key: "label", label: "Label", width: "minmax(0, 1fr)", optional: true, hideBelow: 900 },
+  { key: "year", label: "Year", width: "var(--col-number)", className: "cell--number", optional: true },
+  { key: "trackNumber", label: "#", menu: "Track Number", title: "Track number", width: "var(--col-number)", className: "cell--number", optional: true },
   { key: "bpm", label: "BPM", width: "var(--col-number)", className: "cell--number", optional: true },
   { key: "key", label: "Key", width: "var(--col-key)", optional: true },
   { key: "energy", label: "Energy", width: "var(--col-energy)", className: "cell--number", title: "Energy from the audio, 1 (calm) to 10 (peak time)", optional: true, hideBelow: 900 },
   { key: "lufs", label: "LUFS", menu: "Loudness (LUFS)", width: "var(--col-lufs)", className: "cell--number", title: "Loudness in LUFS. Closer to 0 is louder.", optional: true, hideBelow: 940 },
+  { key: "cues", label: "Cues", menu: "Hot Cues", title: "Hot cues set", width: "var(--col-number)", className: "cell--number", optional: true },
   { key: "duration", label: "Time", width: "var(--col-time)", className: "cell--number", optional: true },
   { key: "format", label: "Format", width: "var(--col-format)", className: "cell--format", optional: true, hideBelow: 620 },
+  { key: "bitrate", label: "Bit Rate", width: "var(--col-rate)", className: "cell--number", optional: true },
+  { key: "sampleRate", label: "Sample Rate", width: "var(--col-rate)", className: "cell--number", optional: true },
+  { key: "size", label: "Size", width: "var(--col-size)", className: "cell--number", optional: true },
+  { key: "comment", label: "Comment", width: "minmax(0, 1.4fr)", optional: true, hideBelow: 900 },
+  { key: "isrc", label: "ISRC", width: "var(--col-isrc)", optional: true },
+  { key: "folder", label: "Folder", width: "minmax(0, 1fr)", optional: true, hideBelow: 760 },
+  { key: "fileName", label: "File Name", width: "minmax(0, 1.6fr)", optional: true, hideBelow: 760 },
 ];
-
-/** Columns turned off in the header's menu, kept between launches. */
-const HIDDEN_KEY = "deckprep.hiddenColumns";
-function loadHidden(): Set<SortKey> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]"));
-  } catch {
-    return new Set();
-  }
-}
+// Every choice Settings offers has a column here, in the same order.
+COLUMN_CHOICES.forEach((c, i) => console.assert(COLUMNS.filter((x) => x.optional)[i]?.key === c.key, `column ${c.key}`));
 
 function value(t: TrackItem, k: SortKey): string | number {
   switch (k) {
@@ -96,6 +108,21 @@ function value(t: TrackItem, k: SortKey): string | number {
       return t.analysis?.energy ?? 0;
     case "lufs":
       return t.analysis?.lufs ?? -99;
+    case "year":
+    case "trackNumber":
+      return t.proposed[k] ?? 0;
+    case "cues":
+      return t.cues.length;
+    case "bitrate":
+      return t.info.bitrate;
+    case "sampleRate":
+      return t.info.sampleRate;
+    case "size":
+      return t.info.size;
+    case "folder":
+      return t.folder;
+    case "fileName":
+      return t.fileName;
     default:
       return (t.proposed[k as keyof Tags] as string) || "";
   }
@@ -111,29 +138,23 @@ function Cell({ t, field, children, className }: { t: TrackItem; field: keyof Ta
   );
 }
 
-export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notation, empty, flash, group = "none", onFavorite }: Props) {
+export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notation, empty, flash, group = "none", onFavorite, columns: shownColumns, onColumns, reveal }: Props) {
   const now = usePlayer();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "status", dir: 1 });
   const scroller = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState(0);
   const [height, setHeight] = useState(600);
   const [width, setWidth] = useState(1000);
-  const [hidden, setHidden] = useState(loadHidden);
-  const columns = COLUMNS.filter((c) => !hidden.has(c.key) && !(c.hideBelow && width < c.hideBelow));
+  const shown = useMemo(() => new Set<string>(shownColumns ?? DEFAULT_COLUMNS), [shownColumns]);
+  const columns = COLUMNS.filter((c) => (!c.optional || shown.has(c.key)) && !(c.hideBelow && width < c.hideBelow));
   const template = columns.map((c) => c.width).join(" ");
   // Right-click the header to choose columns, as in Finder and Music.
   const columnMenu = () =>
     popupMenu(
       COLUMNS.filter((c) => c.optional).map((c) => ({
         text: c.menu ?? c.label,
-        checked: !hidden.has(c.key),
-        action: () => {
-          const next = new Set(hidden);
-          if (next.has(c.key)) next.delete(c.key);
-          else next.add(c.key);
-          localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
-          setHidden(next);
-        },
+        checked: shown.has(c.key),
+        action: () => onColumns?.(COLUMNS.filter((x) => x.optional && (x.key === c.key ? !shown.has(x.key) : shown.has(x.key))).map((x) => x.key)),
       })),
     ).catch(() => {});
   const rowHeight = useMemo(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row-height")) || 40, [document.documentElement.dataset.size]); // follows the system sidebar size
@@ -177,6 +198,15 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Go to a track asked for (the play bar's title): centred, as Music does.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!reveal || !el) return;
+    const at = rows.findIndex((r) => "t" in r && r.t.id === reveal.id);
+    if (at >= 0) el.scrollTo({ top: Math.max(0, at * rowHeight - (el.clientHeight - rowHeight) / 2), behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal?.n, rows.length]);
 
   // Arrow keys move the selection; Cmd/Ctrl+A selects everything shown.
   useEffect(() => {
@@ -376,6 +406,43 @@ function RowCell({ column, t, notation, playing, status, onFavorite }: { column:
       );
     case "energy":
       return <span className="cell cell--number">{t.analysis?.energy || ""}</span>;
+    case "albumArtist":
+    case "remixer":
+    case "label":
+    case "comment":
+    case "isrc":
+      return (
+        <Cell t={t} field={column}>
+          <span className="cell__text">{t.proposed[column]}</span>
+        </Cell>
+      );
+    case "year":
+    case "trackNumber":
+      return (
+        <Cell t={t} field={column} className="cell--number">
+          {t.proposed[column] ?? ""}
+        </Cell>
+      );
+    case "cues":
+      return <span className="cell cell--number">{t.cues.length || ""}</span>;
+    case "bitrate":
+      return <span className="cell cell--number">{t.info.bitrate ? `${t.info.bitrate} kbps` : ""}</span>;
+    case "sampleRate":
+      return <span className="cell cell--number">{t.info.sampleRate ? `${Math.round(t.info.sampleRate / 100) / 10} kHz` : ""}</span>;
+    case "size":
+      return <span className="cell cell--number">{formatSize(t.info.size)}</span>;
+    case "folder":
+      return (
+        <span className="cell">
+          <span className="cell__text">{t.folder}</span>
+        </span>
+      );
+    case "fileName":
+      return (
+        <span className="cell" title={t.stickPath}>
+          <span className="cell__text">{t.fileName}</span>
+        </span>
+      );
     case "lufs":
       return <span className="cell cell--number">{t.analysis?.lufs != null ? t.analysis.lufs.toFixed(1) : ""}</span>;
     case "duration":
@@ -388,6 +455,11 @@ function RowCell({ column, t, notation, playing, status, onFavorite }: { column:
         </span>
       );
   }
+}
+
+/** 9.4 MB, as Finder writes sizes. */
+function formatSize(bytes: number) {
+  return bytes ? `${(bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 1 : 0)} MB` : "";
 }
 
 /** The key's Camelot number picks its colour, so keys that mix well look alike. */

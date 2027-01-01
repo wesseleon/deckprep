@@ -10,12 +10,15 @@ pub struct Volume {
     pub name: String,
     /// A rekordbox-style export is already on it.
     pub has_export: bool,
+    /// Its id, if it was ever linked to another stick.
+    pub stick_id: Option<String>,
 }
 
 fn volume(p: PathBuf) -> Volume {
     Volume {
         name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string()),
         has_export: p.join("PIONEER").is_dir(),
+        stick_id: deckprep_core::sync::read_id(&p),
         path: p.to_string_lossy().to_string(),
     }
 }

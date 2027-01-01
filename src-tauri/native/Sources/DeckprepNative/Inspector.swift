@@ -54,6 +54,8 @@ struct IView: Codable {
     let keys: [IKey]?
     let one: IOne?
     let many: IMany?
+    /// Sections turned off in Settings → View ("album", "sound", "cues", "more", …).
+    var hidden: [String]? = nil
 }
 
 final class InspectorModel: ObservableObject {
@@ -390,6 +392,9 @@ private struct OneTrack: View {
         FieldRow(m: m, key: k, label: label, was: t.was[k])
     }
 
+    /// Shown unless turned off in Settings → View.
+    private func on(_ section: String) -> Bool { !(m.view?.hidden ?? []).contains(section) }
+
     var body: some View {
         Form {
             Section {
@@ -410,14 +415,14 @@ private struct OneTrack: View {
                     }
                 }
             }
-            Section("Album") {
+            if on("album") { Section("Album") {
                 field("album", "Album")
                 field("albumArtist", "Album Artist")
                 field("trackNumber", "Track")
                 field("discNumber", "Disc")
                 field("year", "Year")
-            }
-            Section("Sound") {
+            } }
+            if on("sound") { Section("Sound") {
                 field("genre", "Genre")
                 field("bpm", "BPM")
                 Picker(selection: Binding(get: { m.draft["key"] ?? "" }, set: { v in
@@ -432,8 +437,8 @@ private struct OneTrack: View {
                     }
                 }
                 field("label", "Label")
-            }
-            Section {
+            } }
+            if on("cues") { Section {
                 HotCuePads(m: m, t: t)
                 HStack {
                     Button((t.cues ?? []).isEmpty ? "Suggest Hot Cues" : "Suggest Again") { m.op("suggestCues") }
@@ -451,20 +456,20 @@ private struct OneTrack: View {
             } footer: {
                 Text((t.cueLoaded ?? false) ? "Click an empty pad to set it here. Shift-1–8 sets, 1–8 jumps." : "Play the track to set hot cues. Shift-1–8 sets, 1–8 jumps.")
                     .font(.callout).foregroundStyle(.secondary)
-            }
-            Section("More") {
+            } }
+            if on("more") { Section("More") {
                 field("comment", "Comment")
                 field("isrc", "ISRC")
-            }
+            } }
             SoundCloudSection(m: m, busy: busy).id(t.id)
-            if !t.candidates.isEmpty {
+            if on("matches"), !t.candidates.isEmpty {
                 Section("Matches") {
                     ForEach(t.candidates, id: \.index) { c in
                         CandidateRow(c: c, busy: busy) { withArt in m.op("candidate", ["index": c.index, "withArt": withArt]) }
                     }
                 }
             }
-            if !t.analysis.isEmpty {
+            if on("analysis"), !t.analysis.isEmpty {
                 Section("Analysis") {
                     ForEach(t.analysis, id: \.label) { r in
                         LabeledContent(r.label) {
@@ -483,10 +488,10 @@ private struct OneTrack: View {
                     }
                 }
             }
-            if let l = t.loudness {
+            if on("loudness"), let l = t.loudness {
                 Section("Loudness") { LoudnessMeter(l: l) }
             }
-            Section("Quality") {
+            if on("quality") { Section("Quality") {
                 ForEach(t.quality ?? [], id: \.self) { q in
                     Label {
                         Text(q)
@@ -504,8 +509,8 @@ private struct OneTrack: View {
                         Button("Check Audio") { m.op("check") }.disabled(busy)
                     }
                 }
-            }
-            Section {
+            } }
+            if on("file") { Section {
                 ForEach(t.notices, id: \.text) { n in
                     Label {
                         Text(n.text)
@@ -527,7 +532,7 @@ private struct OneTrack: View {
                 }
             } header: {
                 Text("File")
-            }
+            } }
             Section {
                 Toggle("Leave Out When Applying", isOn: Binding(get: { t.skip }, set: { m.op("skip", ["value": $0]) }))
             } footer: {

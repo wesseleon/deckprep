@@ -262,3 +262,11 @@
   font-weight: var(--weight-semibold);
   line-height: var(--line-tight);
 }
+
+/* A box of checkboxes in columns, as in Finder's View Options. */
+.pref-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--pref-check-min), 1fr));
+  gap: var(--space-3) var(--space-6);
+  padding: var(--pref-row-padding);
+}

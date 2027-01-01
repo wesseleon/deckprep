@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode, type CSSProperties, type MouseEvent } from "react";
-import type { LibraryView, Planner, Volume } from "../../api";
+import type { LibraryView, Planner, StickLink, Volume } from "../../api";
 import { folderTree, LIBRARY_VIEWS, SIDEBAR_HIDDEN_BY_DEFAULT, type Filter, type FolderNode, type LibraryViewKind } from "../../filters";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { popupMenu, revealLabel, type MenuEntry } from "../../contextMenu";
@@ -23,7 +23,14 @@ interface Props {
   onNew: (kind: PlanKind) => void;
   onDelete: (kind: PlanKind, id: string) => void;
   onMakeCrate: (kind: PlanKind, id: string) => void;
+  /** Sets, gigs and smart crates are on (Settings → View). */
+  plannerOn?: boolean;
   onPlayIds: (ids: string[]) => void;
+  /** Linked sticks (Settings): a link badge, and Sync when both are plugged in. */
+  links?: StickLink[];
+  onLink?: (a: Volume, b: Volume) => void;
+  onUnlink?: (id: string) => void;
+  onSync?: (a: Volume, b: Volume) => void;
 }
 
 export type PlanKind = "set" | "gig" | "crate";
@@ -146,7 +153,7 @@ function Section({ title, collapsed, onToggle, action, children }: { title: stri
   );
 }
 
-export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, onOpenFolder, onImport, onRemovePlaylist, onPlaySet, planner, onNew, onDelete, onMakeCrate, onPlayIds }: Props) {
+export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, onOpenFolder, onImport, onRemovePlaylist, onPlaySet, planner, onNew, onDelete, onMakeCrate, onPlayIds, plannerOn = true, links = [], onLink, onUnlink, onSync }: Props) {
   const folders = useMemo(() => (library ? folderTree(library.tracks) : []), [library]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (p: string) => setOpen((o) => {
@@ -179,9 +186,62 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
       <div className="sidebar__scroll">
         <Section {...sec("Devices")}>
         <ul className="sidebar__list">
-          {volumes.map((v) => (
-            <Item key={v.path} icon="drive" label={v.name} active={library?.root === v.path} onClick={() => onOpen(v.path)} tone={v.hasExport ? "accent" : undefined} menu={[{ text: "Open", action: () => onOpen(v.path) }, "-", reveal(v.path)]} />
-          ))}
+          {volumes.map((v) => {
+            const link = v.stickId ? links.find((l) => l.a === v.stickId || l.b === v.stickId) : undefined;
+            const otherId = link && (link.a === v.stickId ? link.b : link.a);
+            const other = otherId ? volumes.find((x) => x.stickId === otherId) : undefined;
+            const otherName = link ? (link.a === v.stickId ? link.bName : link.aName) : "";
+            const menu: MenuEntry[] = [{ text: "Open", action: () => onOpen(v.path) }, "-"];
+            if (link) {
+              if (other && onSync) menu.push({ text: `Sync with ${other.name}`, action: () => onSync(v, other) });
+              if (onUnlink) menu.push({ text: `Unlink from ${otherName}`, action: () => onUnlink(v.stickId!) });
+            } else if (onLink) {
+              const others = volumes.filter((x) => x.path !== v.path);
+              if (others.length === 0) menu.push({ text: "Link with Another Stick", action: () => {}, enabled: false });
+              for (const o of others) menu.push({ text: `Link with ${o.name}`, action: () => onLink(v, o) });
+            }
+            menu.push("-", reveal(v.path));
+            return (
+              <Item
+                key={v.path}
+                icon="drive"
+                label={v.name}
+                active={library?.root === v.path}
+                onClick={() => onOpen(v.path)}
+                tone={v.hasExport ? "accent" : undefined}
+                menu={menu}
+                trailing={
+                  link &&
+                  (other && onSync ? (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className="sidebar__sync"
+                      title={`Sync with ${other.name}`}
+                      aria-label={`Sync with ${other.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSync(v, other);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onSync(v, other);
+                        }
+                      }}
+                    >
+                      <Icon name="refresh" small />
+                    </span>
+                  ) : (
+                    <span className="sidebar__linked" title={`Linked with ${otherName}`} aria-label={`Linked with ${otherName}`}>
+                      <Icon name="link" small />
+                    </span>
+                  ))
+                }
+              />
+            );
+          })}
           <Item icon="folder" label="Open Folder…" onClick={onOpenFolder} />
         </ul>
         </Section>
@@ -219,6 +279,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
               </>
             )}
 
+            {plannerOn && (
             <Section {...sec("Sets & Gigs")} action={<Button variant="plain" icon="plus" onClick={newMenu([{ text: "New Set", action: () => onNew("set") }, { text: "New Gig", action: () => onNew("gig") }])} title="New set or gig" aria-label="New set or gig" />}>
             <ul className="sidebar__list">
               {planner?.gigs.map((g) => (
@@ -259,13 +320,14 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
               {planner && planner.sets.length + planner.gigs.length === 0 && <li className="sidebar__empty">Plan a night in chapters, or a gig with its slot.</li>}
             </ul>
             </Section>
+            )}
 
             <Section
               {...sec("Playlists")}
-              action={<Button variant="plain" icon="plus" onClick={newMenu([{ text: "New Smart Crate", action: () => onNew("crate") }, "-", { text: "Import…", action: onImport }])} title="New smart crate, or import a playlist or library" aria-label="New smart crate or import" />}
+              action={<Button variant="plain" icon="plus" onClick={plannerOn ? newMenu([{ text: "New Smart Crate", action: () => onNew("crate") }, "-", { text: "Import…", action: onImport }]) : onImport} title="New smart crate, or import a playlist or library" aria-label="New smart crate or import" />}
             >
             <ul className="sidebar__list">
-              {planner?.crates.map((c) => (
+              {plannerOn && planner?.crates.map((c) => (
                 <Item
                   key={c.id}
                   icon="smart"
@@ -312,7 +374,7 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
                   }
                 />
               ))}
-              {playlists.length === 0 && !planner?.crates.length && <li className="sidebar__empty">Import from Spotify, Deezer, SoundCloud, rekordbox, Traktor or Serato.</li>}
+              {playlists.length === 0 && !(plannerOn && planner?.crates.length) && <li className="sidebar__empty">Import from Spotify, Deezer, SoundCloud, rekordbox, Traktor or Serato.</li>}
             </ul>
             </Section>
           </>

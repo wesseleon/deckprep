@@ -93,12 +93,36 @@ const subscribe = (f: () => void) => {
   return () => subs.delete(f);
 };
 
+/** Whether the Windows icon font is there (Windows 10 and 11 always have one). Without it, as in
+ *  the preview on a Mac, the glyphs would show as empty boxes, so the drawn icons are used instead. */
+let fluentFont: boolean | undefined;
+function hasFluentFont(): boolean {
+  if (fluentFont === undefined) {
+    try {
+      fluentFont = document.fonts.check('16px "Segoe Fluent Icons"') && document.fonts.check('16px "Segoe MDL2 Assets"') ? probeFont() : false;
+    } catch {
+      fluentFont = false;
+    }
+  }
+  return fluentFont;
+}
+/** fonts.check is true for fonts it doesn't know at all, so measure a glyph against a fallback too. */
+function probeFont(): boolean {
+  const c = document.createElement("canvas").getContext("2d");
+  if (!c) return true;
+  const glyph = "\uE713";
+  c.font = "32px monospace";
+  const plain = c.measureText(glyph).width;
+  c.font = '32px "Segoe Fluent Icons", "Segoe MDL2 Assets", monospace';
+  return c.measureText(glyph).width !== plain;
+}
+
 /** The system's version of an icon: a mask image URL, a Fluent glyph, or null to draw our own. */
 export function useSystemIcon(name: string): { mask?: string; glyph?: string } | null {
   const all = useSyncExternalStore(subscribe, snapshot);
   const n = SYSTEM[name];
   if (!n) return null;
-  if (platform === "windows") return n.fluent ? { glyph: n.fluent } : null;
+  if (platform === "windows") return n.fluent && hasFluentFont() ? { glyph: n.fluent } : null;
   const key = platform === "macos" ? n.sf : n.gtk;
   return key && all[key] ? { mask: all[key] } : null;
 }

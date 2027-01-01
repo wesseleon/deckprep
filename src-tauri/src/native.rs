@@ -23,6 +23,7 @@ unsafe extern "C" {
     fn dp_set_accent(name: *const c_char);
     fn dp_inspector_update(json: *const c_char);
     fn dp_import_update(json: *const c_char);
+    fn dp_apply_update(json: *const c_char);
     fn dp_apple_ai_status() -> *mut c_char;
     fn dp_apple_ai_ask(prompt: *const c_char, token: u64, reply: Reply);
 }
@@ -98,6 +99,10 @@ pub fn inspector_update(view: &serde_json::Value) {
 
 pub fn import_update(state: &serde_json::Value) {
     unsafe { dp_import_update(cstr(&state.to_string()).as_ptr()) }
+}
+
+pub fn apply_update(state: &serde_json::Value) {
+    unsafe { dp_apply_update(cstr(&state.to_string()).as_ptr()) }
 }
 
 pub fn toolbar_update(state: &serde_json::Value) {

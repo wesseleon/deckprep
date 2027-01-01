@@ -8,15 +8,17 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { n, toast } from "../../feedback";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { ACCENTS, api, onSettingsChanged, onSettingsPane, type OutputFormat, type SecretName, type Settings, type SettingsView } from "../../api";
-import { Badge, Button, ColorDots, Icon, Popup, Switch, TextField, type IconName } from "../atoms";
+import { Badge, Button, ColorDots, Icon, Popup, Switch, TextField, Toggle, type IconName } from "../atoms";
+import { COLUMN_CHOICES, DEFAULT_COLUMNS, INSPECTOR_SECTIONS } from "../../columns";
 import { PrefGroup, PrefRow } from "../molecules";
 import { Toasts } from "./Toasts";
 import { AI } from "../../ai";
 
-export type Pane = "general" | "output" | "analysis" | "services" | "ai" | "privacy" | "updates";
+export type Pane = "general" | "display" | "output" | "analysis" | "services" | "ai" | "privacy" | "updates";
 
 const PANES: { id: Pane; label: string; icon: IconName }[] = [
   { id: "general", label: "General", icon: "gear" },
+  { id: "display", label: "View", icon: "rows" },
   { id: "output", label: "File Format", icon: "doc" },
   { id: "analysis", label: "Analysis", icon: "wave" },
   { id: "services", label: "Services", icon: "link" },
@@ -110,6 +112,44 @@ function PrivacyPane({ view, set }: { view: SettingsView; set: <K extends keyof 
 }
 
 /** Settings → SoundCloud: the user's profile, read from its public pages. */
+/** What Deckprep shows: features, the track list's columns and the inspector's sections. */
+function DisplayPane({ s, set }: { s: Settings; set: <K extends keyof Settings>(k: K, v: Settings[K]) => void }) {
+  const shown = new Set<string>(s.columns?.length ? s.columns : DEFAULT_COLUMNS);
+  const hidden = new Set(s.inspectorHidden ?? []);
+  const toggleColumn = (key: string, on: boolean) => set("columns", COLUMN_CHOICES.map((c) => c.key).filter((k) => (k === key ? on : shown.has(k))));
+  const toggleSection = (key: string, on: boolean) => set("inspectorHidden", on ? [...hidden].filter((k) => k !== key) : [...hidden, key]);
+  return (
+    <>
+      <PrefGroup title="Features" footer="Turned off, a feature leaves the sidebar and the menus. What it made stays, and comes back when you turn it on.">
+        <PrefRow title="Sets, gigs and smart crates" description="Plan sets in chapters, see mix points and build crates from rules.">
+          <Switch label="Sets, gigs and smart crates" checked={s.planner ?? true} onChange={(v) => set("planner", v)} />
+        </PrefRow>
+        <PrefRow title="Also for Denon and Numark players" description="Writes an Engine DJ library next to rekordbox’s.">
+          <Switch label="Also for Denon and Numark players" checked={s.engineLibrary} onChange={(v) => set("engineLibrary", v)} />
+        </PrefRow>
+      </PrefGroup>
+      <PrefGroup title="Columns" footer="Right-click the list’s header to change them there too. Narrow windows drop some to keep titles readable.">
+        <div className="pref-checks">
+          {COLUMN_CHOICES.map((c) => (
+            <Toggle key={c.key} checked={shown.has(c.key)} onChange={(v) => toggleColumn(c.key, v)}>
+              {c.name}
+            </Toggle>
+          ))}
+        </div>
+      </PrefGroup>
+      <PrefGroup title="Track Details" footer="The sections the inspector shows for a track. Title and artist always show.">
+        <div className="pref-checks">
+          {INSPECTOR_SECTIONS.map((c) => (
+            <Toggle key={c.key} checked={!hidden.has(c.key)} onChange={(v) => toggleSection(c.key, v)}>
+              {c.name}
+            </Toggle>
+          ))}
+        </div>
+      </PrefGroup>
+    </>
+  );
+}
+
 function SoundcloudProfile({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
@@ -329,6 +369,8 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
               </PrefGroup>
             </>
           )}
+
+          {pane === "display" && <DisplayPane s={s} set={set} />}
 
           {pane === "output" && (
             <PrefGroup title="One format for every file" footer="Converted files get their tags and cover again. On the open stick, the converted file replaces the original.">

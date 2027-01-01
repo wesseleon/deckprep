@@ -21,7 +21,7 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
 - **Reads a stick as it is.** Tracks rekordbox already exported stay as they are, with their cue points and waveforms. New or changed files are marked *Needs processing*.
 - **Analysis.** BPM, beat grid, key, energy (1–10) and loudness are worked out on your computer. Waveforms are written in the formats the players show: preview, scrolling, colour, and the CDJ-3000's 3-band waveform (bass, mids and highs). The inspector shows the 3-band waveform with the hot cues; click it to play from there.
 - **Loudness meter.** Each track's loudness (LUFS) and peak, set against the rest of the stick, with a hint such as "3 dB louder than most of this stick: turn the gain down a little".
-- **Quality check.** Finds "lossless" files made from MP3s (the highs stop at about 16 kHz), low-bitrate files, clipping, mono or a silent channel, long silence at the start or end, and sample rates older players can't play. Each gets a plain reason in the inspector and under *Quality Check* in the sidebar.
+- **Quality check.** A score, the files by sound quality and a tile per kind of problem (click one to see only those). Finds "lossless" files made from MP3s (the highs stop at about 16 kHz), low-bitrate files, clipping, mono or a silent channel, long silence at the start or end, and sample rates older players can't play. Each gets a plain reason in the inspector and under *Quality Check* in the sidebar.
   ![The quality check on a "lossless" file made from an MP3](docs/screenshots/quality-check.png)
 - **Favourites.** Click the heart on a track. On the stick it gets five stars and goes into a *Favourites* playlist, so you find it on Pioneer and Engine DJ players. Favourites are read back from the stick next time.
 - **Stats.** Genres, a Camelot key wheel, BPM and energy spread, loudness, formats, sample rates and eras for the stick or folder, plus a library health score with one-click fixes.
@@ -41,6 +41,8 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
 - **One file format.** Optionally converts everything to FLAC, AIFF, WAV or MP3 at a bit depth and sample rate you choose. MP3 and AAC files are left alone unless you ask, since converting them only makes them bigger.
 - **Review first.** Every change shows the old value next to it; nothing is written until you press Apply. The stick's previous library is backed up in `PIONEER/DECKPREP/`.
 - **Save location.** Write to the open stick, or copy everything to another folder or stick.
+- **Linked sticks.** Right-click a stick and choose *Link with…* another one, such as a backup. When both are plugged in, Deckprep offers to sync them: music added to either is copied to the other, a retagged file replaces the older copy, and playlists, sets, gigs and crates are merged. A track removed from one is moved to `PIONEER/DECKPREP/Removed` on the other, never deleted. Press Apply on each stick afterwards so its library for the players includes everything.
+- **Choose what you use.** The first-run tour and Settings → View turn features on or off (writing tags, renaming, the Engine DJ library, sets and gigs), and pick the track list's columns and the inspector's sections.
 
 ![Stats for the demo library: health score, genres, key wheel, BPM and energy](docs/screenshots/stats.png)
 
@@ -61,6 +63,7 @@ Almost everything works without AI, without an account and offline (apart from l
 | Mix points, the DJ Tutor and its preview | |
 | Sets, gigs, smart crates, and crates for rekordbox, Traktor and Serato | |
 | Converting formats | |
+| Syncing linked sticks | |
 
 For *Fix Names* you choose where the AI runs, in Settings → AI:
 

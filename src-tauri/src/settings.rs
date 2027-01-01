@@ -49,7 +49,31 @@ pub struct Settings {
     /// The user's public SoundCloud profile, such as "https://soundcloud.com/name".
     pub soundcloud_profile: String,
     pub recent: Vec<String>,
+    /// Sets, gigs, smart crates and mix points. Off hides them everywhere.
+    pub planner: bool,
+    /// The track list's optional columns that are shown, in order (see COLUMNS in TrackTable.tsx).
+    pub columns: Vec<String>,
+    /// Inspector sections that are hidden ("album", "more", "cues", "analysis", "loudness", "quality", "file", …).
+    pub inspector_hidden: Vec<String>,
+    /// Linked sticks: pairs that sync with each other when both are plugged in.
+    pub links: Vec<Link>,
 }
+
+/// Two sticks that keep each other up to date, by the ids saved on them (sync.rs).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Link {
+    pub a: String,
+    pub b: String,
+    /// Their names when linked, to show when one isn't plugged in.
+    pub a_name: String,
+    pub b_name: String,
+    /// Seconds since 1970 of the last sync.
+    pub synced: Option<u64>,
+}
+
+/// The columns a new install shows.
+pub const DEFAULT_COLUMNS: [&str; 8] = ["album", "genre", "bpm", "key", "energy", "lufs", "duration", "format"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -83,6 +107,10 @@ impl Default for Settings {
             soundcloud_client_id: String::new(),
             soundcloud_profile: String::new(),
             recent: vec![],
+            planner: true,
+            columns: DEFAULT_COLUMNS.iter().map(|c| c.to_string()).collect(),
+            inspector_hidden: vec![],
+            links: vec![],
         }
     }
 }

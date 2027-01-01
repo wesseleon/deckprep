@@ -47,6 +47,7 @@ function render() {
   const look = (v: SettingsView) => {
     const root = document.documentElement;
     root.dataset.glass = v.settings.glass && v.glassSupported ? "on" : "off";
+    root.dataset.mica = v.mica ? "on" : "off";
     if (v.settings.theme === "system") delete root.dataset.theme;
     else root.dataset.theme = v.settings.theme;
   };

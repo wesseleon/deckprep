@@ -4,17 +4,19 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { api, changedFields, DJ_APP_NAME, needOf, type CuePoint, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Planner, type Report, type SettingsView, type Tags, type TrackItem, type Volume } from "./api";
+import { api, changedFields, DJ_APP_NAME, needOf, type CuePoint, onLibraryChanged, onProgress, onSettingsChanged, onTracksUpdated, type LibraryView, type Progress, type Planner, type Report, type Settings, type SettingsView, type Tags, type TrackItem, type Volume, type SyncPlan } from "./api";
 import { duplicates, folderOf, hasProblem, matches, search, type Filter, type GroupBy, type ViewMode } from "./filters";
 import { installMacMenu, type MenuActions } from "./menu";
 import { ApplyDialog, CrateRules, DropZone, gigSets, gigTrackIds, GigView, hm, hotCues, ImportDialog, Inspector, newCrate, newGig, newSet, Onboarding, ONBOARDED_KEY, PathBar, PlayerBar, SetView, setTrackIds, Sidebar, Stats, Toasts, Toolbar, TrackGrid, TrackTable, UpdateBanner, Welcome, type PlanKind, type UpdateState } from "./components/organisms";
 import { player } from "./player";
 import { median, qualityIssues } from "./quality";
+import { QualityPanel } from "./components/organisms/QualityPanel";
 import { cleanUpNames } from "./cleanup";
 import { popupMenu, revealLabel } from "./contextMenu";
 import { useStatus, n, toast } from "./feedback";
 import { listen } from "@tauri-apps/api/event";
 import { ProgressBar } from "./components/atoms";
+import { migrateHiddenColumns } from "./columns";
 
 const TASK: Record<string, string> = {
   scan: "Reading files",
@@ -23,6 +25,7 @@ const TASK: Record<string, string> = {
   playlist: "Matching playlist",
   ai: "Fixing names",
   cues: "Suggesting hot cues",
+  sync: "Syncing sticks",
 };
 
 const FILTER_TITLE: Record<string, string> = {
@@ -75,6 +78,8 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     setFilter(h.list[to]);
   };
   const [query, setQuery] = useState("");
+  /** A track to scroll to, asked for by the play bar. */
+  const [goTo, setGoTo] = useState<{ id: string; n: number } | undefined>();
   // Finder's views and groups, remembered between launches.
   const [view, setViewState] = useState<ViewMode>(() => (localStorage.getItem("view") === "icons" ? "icons" : "list"));
   const [group, setGroupState] = useState<GroupBy>(() => (localStorage.getItem("group") as GroupBy) || "none");
@@ -137,7 +142,12 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   // ---- Loading ----
   const refreshVolumes = useCallback(() => api.listVolumes().then(setVolumes).catch(() => {}), []);
   useEffect(() => {
-    api.getSettings().then(setSettings);
+    api.getSettings().then((v) => {
+      setSettings(v);
+      // Columns once hidden in the header's menu now live in Settings.
+      const moved = migrateHiddenColumns();
+      if (moved) api.saveSettings({ ...v.settings, columns: moved }).catch(console.error);
+    });
     refreshVolumes();
     const t = window.setInterval(refreshVolumes, 4000);
     return () => window.clearInterval(t);
@@ -338,14 +348,18 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   };
 
   // ---- Derived ----
+  // Quality Check: one kind of problem picked in its panel.
+  const [qualityKind, setQualityKind] = useState<string | null>(null);
+  useEffect(() => setQualityKind(null), [filter]);
   const visible = useMemo(() => {
     if (!library) return [];
+    if (filter.kind === "quality" && qualityKind) return library.tracks.filter((t) => qualityIssues(t).some((i) => i.kind === qualityKind) && search(t, query));
     if (planIds) {
       const byId = new Map(library.tracks.map((t) => [t.id, t]));
       return planIds.map((id) => byId.get(id)).filter((t): t is TrackItem => !!t && search(t, query));
     }
     return library.tracks.filter((t) => matches(t, filter, library) && search(t, query));
-  }, [library, filter, query, planIds?.join("|")]);
+  }, [library, filter, query, planIds?.join("|"), qualityKind]);
   const counts = useMemo(() => {
     const ts = library?.tracks ?? [];
     return {
@@ -384,6 +398,67 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       setProgress(null);
     }
   }, []);
+
+  // ---- Linked sticks ----
+  const offered = useRef(new Set<string>());
+  const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+  const syncSticks = async (a: Volume, b: Volume) => {
+    let plan: SyncPlan;
+    try {
+      plan = await api.syncPlan(a.path, b.path);
+    } catch (e) {
+      return toast("error", "Couldn’t compare the sticks", { detail: String(e) });
+    }
+    const lines: string[] = [];
+    if (plan.copy[1]) lines.push(`${n(plan.copy[1], "track")} (${mb(plan.bytes[1])}) go to ${b.name}.`);
+    if (plan.copy[0]) lines.push(`${n(plan.copy[0], "track")} (${mb(plan.bytes[0])}) go to ${a.name}.`);
+    const removed = plan.remove[0] + plan.remove[1];
+    if (removed) lines.push(`${n(removed, "track")} removed from one stick ${removed === 1 ? "is" : "are"} moved to PIONEER/DECKPREP/Removed on the other, not deleted.`);
+    if (plan.conflicts.length) lines.push(`${n(plan.conflicts.length, "track")} changed on both: the newer copy wins.`);
+    if (!lines.length) lines.push("The music on both sticks already matches.");
+    lines.push("Playlists, sets, gigs and crates are merged. Apply on each stick afterwards to update its library for the players.");
+    const yes = await ask(lines.join("\n\n"), { title: `Sync ${a.name} and ${b.name}?`, kind: "info", okLabel: "Sync", cancelLabel: "Cancel" });
+    if (!yes) return;
+    await run(TASK.sync, async () => {
+      const r = await api.syncSticks(a.path, b.path);
+      const copied = r.copied[0] + r.copied[1];
+      const waiting = r.playlists[0] + r.playlists[1];
+      const bits = [copied ? `${n(copied, "track")} copied` : "", r.removed[0] + r.removed[1] ? `${n(r.removed[0] + r.removed[1], "track")} moved aside` : "", waiting ? `${n(waiting, "playlist")} to apply` : ""].filter(Boolean);
+      if (r.errors.length) toast("error", `${n(r.errors.length, "file")} couldn’t be synced`, { detail: r.errors.slice(0, 3).map(([p, e]) => `${p}: ${e}`).join("\n") });
+      else toast("success", `${a.name} and ${b.name} are in sync`, { detail: bits.length ? `${bits.join(", ")}. Apply on each stick to update its library.` : "Nothing needed changing." });
+      refreshVolumes();
+    });
+  };
+  const linkSticks = async (a: Volume, b: Volume) => {
+    const yes = await ask(`When both are plugged in, Deckprep offers to sync them: music added to either is copied to the other, and playlists, sets and crates are merged.`, { title: `Link ${a.name} with ${b.name}?`, kind: "info", okLabel: "Link", cancelLabel: "Cancel" });
+    if (!yes) return;
+    try {
+      await api.linkSticks(a.path, b.path);
+      await refreshVolumes();
+      const vs = await api.listVolumes();
+      const [va, vb] = [vs.find((v) => v.path === a.path) ?? a, vs.find((v) => v.path === b.path) ?? b];
+      offered.current.add(`${va.stickId}|${vb.stickId}`);
+      await syncSticks(va, vb);
+    } catch (e) {
+      toast("error", "Couldn’t link the sticks", { detail: String(e) });
+    }
+  };
+  // Both halves of a link just got plugged in: offer to sync, once per plug-in.
+  useEffect(() => {
+    for (const l of settings?.settings.links ?? []) {
+      const [a, b] = [volumes.find((v) => v.stickId === l.a), volumes.find((v) => v.stickId === l.b)];
+      const key = `${l.a}|${l.b}`;
+      if (!a || !b) {
+        offered.current.delete(key);
+        continue;
+      }
+      if (offered.current.has(key) || busy) continue;
+      offered.current.add(key);
+      // Opening the app with both in counts too; after a sync in this run it doesn't ask again.
+      void syncSticks(a, b);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [volumes, settings?.settings.links]);
 
   // ---- Actions ----
   const analyze = () => run(TASK.analyze, () => api.analyze(scope.map((t) => t.id)), { title: `Analyzed ${n(scope.length, "track")}`, detail: "Tempo, beat grid and key are ready to apply." });
@@ -512,8 +587,8 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       { text: list.length > 1 ? "Copy File Paths" : "Copy File Path", action: () => navigator.clipboard.writeText(list.map((x) => x.path).join("\n")) },
       "-",
       { text: platform === "windows" ? `Delete${many}…` : `Move${many || ""} to Trash…`, action: () => trash(list) },
-      ...(planner?.sets.length ? (["-"] as const) : []),
-      ...(planner?.sets ?? []).map((st) => ({
+      ...(planner?.sets.length && settings?.settings.planner !== false ? (["-"] as const) : []),
+      ...(settings?.settings.planner !== false ? (planner?.sets ?? []) : []).map((st) => ({
         text: `Add to “${st.name}”`,
         action: () => {
           const have = new Set(setTrackIds(st));
@@ -769,8 +844,19 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     if (!library) player.stop();
   }, [library]);
 
+  // Sets, gigs and smart crates turned off in Settings: leave one that's open.
+  useEffect(() => {
+    if (settings?.settings.planner === false && ["set", "gig", "crate"].includes(filter.kind)) setFilter({ kind: "all" });
+  }, [settings?.settings.planner, filter.kind]);
+
   // ---- Render ----
   const s = settings?.settings;
+  /** Saves one setting; the new settings come back through settings-changed. */
+  const setSetting = <K extends keyof Settings>(k: K, v: Settings[K]) => {
+    if (!s) return;
+    setSettings((old) => old && { ...old, settings: { ...old.settings, [k]: v } });
+    api.saveSettings({ ...s, [k]: v }).catch(console.error);
+  };
   const applyCount = library ? library.tracks.filter((t) => !t.skip && needOf(t) !== "ready").length : 0;
   const busyLabel = busy && progress && progress.total > 1 && progress.done < progress.total ? `${busy} ${progress.done} of ${progress.total}` : busy;
 
@@ -794,6 +880,14 @@ export default function App({ platform = "linux" }: { platform?: string }) {
             onImport={() => setImporting(true)}
             onRemovePlaylist={removePlaylist}
             planner={planner}
+            plannerOn={s?.planner !== false}
+            links={s?.links}
+            onLink={linkSticks}
+            onSync={syncSticks}
+            onUnlink={async (id) => {
+              await api.unlinkSticks(id).catch((e) => toast("error", "Couldn’t unlink", { detail: String(e) }));
+              refreshVolumes();
+            }}
             onNew={newPlan}
             onDelete={deletePlan}
             onMakeCrate={makePlanCrate}
@@ -849,6 +943,9 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                   },
                   onMenu: trackMenu,
                   onFavorite: (t: TrackItem) => bulk(selected.has(t.id) ? [...selected] : [t.id], "favorite", !t.favorite),
+                  columns: s?.columns,
+                  reveal: goTo,
+                  onColumns: (c: string[]) => setSetting("columns", c),
                 };
                 if (planSet && library && planner)
                   return (
@@ -904,10 +1001,35 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                       onCheckAudio={(ids) => run(TASK.analyze, () => api.analyze(ids), { title: `Checked ${n(ids.length, "track")}`, detail: "Loudness, energy and quality are measured. Tempo and key you set stay as they are." })}
                     />
                   );
+                if (filter.kind === "quality" && library)
+                  return (
+                    <div className="crate-view">
+                      <QualityPanel
+                        tracks={library.tracks.filter((t) => !t.sample)}
+                        kind={qualityKind}
+                        onKind={setQualityKind}
+                        busy={!!busy}
+                        onCheck={(ids) => run(TASK.analyze, () => api.analyze(ids), { title: `Checked ${n(ids.length, "track")}`, detail: "Loudness, energy and quality are measured." })}
+                      />
+                      {view === "icons" ? <TrackGrid {...props} /> : <TrackTable {...props} flash={flash} />}
+                    </div>
+                  );
                 if (view === "icons") return <TrackGrid {...props} />;
                 return <TrackTable {...props} flash={flash} />;
               })()}
-              <PlayerBar queue={visible} />
+              <PlayerBar
+                queue={visible}
+                onShow={(t) => {
+                  // Not in this view: the list that holds every track (or every sample).
+                  if (!visible.some((v) => v.id === t.id)) {
+                    setQuery("");
+                    setFilter({ kind: t.sample ? "samples" : "all" });
+                  }
+                  setSelected(new Set([t.id]));
+                  setAnchor(t.id);
+                  setGoTo((r) => ({ id: t.id, n: (r?.n ?? 0) + 1 }));
+                }}
+              />
               {native && library && (
                 <PathBar
                   root={library.name}
@@ -926,6 +1048,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                 native={native}
                 covered={dragging || importing || !!applying || (touring && !webTour)}
                 tracks={selectedTracks}
+                hidden={s?.inspectorHidden}
                 notation={s?.keyNotation ?? "camelot"}
                 busy={!!busy}
                 onSave={saveTrack}
@@ -966,6 +1089,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
           planner={planner}
           settings={s}
           platform={platform}
+          native={native}
           progress={progress}
           report={applying.report}
           error={applying.error}

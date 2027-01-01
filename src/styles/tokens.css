@@ -83,6 +83,28 @@
   --col-number: 64px;
   --col-key: 56px;
   --col-time: 56px;
+  --col-rate: 80px;
+  --col-size: 72px;
+  --col-isrc: 128px;
+  --pref-check-min: 170px;
+  /* The Apply window. */
+  --ring-size: 96px;
+  --ring-stroke: 6px;
+  --apply-tile-min: 150px;
+  --apply-result: 56px;
+  --apply-result-fg: #fff;
+  --apply-where-icon: 36px;
+  --apply-step-mark: 16px;
+  /* The Quality Check panel. */
+  --quality-ring: 72px;
+  --quality-bar: 10px;
+  --quality-issue-min: 200px;
+  --quality-issue-bar: 3px;
+  --quality-swatch: 8px;
+  --quality-tier-lossless: var(--green);
+  --quality-tier-320: var(--blue);
+  --quality-tier-256: var(--orange);
+  --quality-tier-low: var(--red);
   --col-energy: 56px;
   --loudness-height: 6px;
   --loudness-tick: 12px;
@@ -435,7 +457,7 @@
   --row-height: 44px;
   --accent: #005fb8;
   --toolbar-height: 56px;
-  --bg-window: transparent; /* Mica shows through */
+  --bg-window: #f3f3f3; /* Fluent's solid window colour; Mica replaces it below */
   --bg-sidebar: transparent;
   --bg-content: rgba(255, 255, 255, 0.7);
   --bg-control: rgba(255, 255, 255, 0.7);
@@ -446,7 +468,7 @@
   [data-platform="windows"]:not([data-theme="light"]) {
     --accent: #60cdff;
     --on-accent: #000000;
-    --bg-window: transparent;
+    --bg-window: #202020;
     --bg-sidebar: transparent;
     --bg-content: rgba(58, 58, 58, 0.3);
     --bg-control: rgba(255, 255, 255, 0.06);
@@ -457,11 +479,17 @@
 [data-platform="windows"][data-theme="dark"] {
   --accent: #60cdff;
   --on-accent: #000000;
-  --bg-window: transparent;
+  --bg-window: #202020;
   --bg-sidebar: transparent;
   --bg-content: rgba(58, 58, 58, 0.3);
   --bg-control: rgba(255, 255, 255, 0.06);
   --bg-control-hover: rgba(255, 255, 255, 0.08);
+}
+
+/* Mica is on (Windows 11): the window is see-through and the system draws the backdrop.
+   Without it (Windows 10, the browser preview) the solid colours above show. */
+[data-platform="windows"][data-mica="on"] {
+  --bg-window: transparent;
 }
 
 /* ---------- Linux: GNOME / libadwaita ---------- */

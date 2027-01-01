@@ -310,6 +310,13 @@ export interface Settings {
   /** The user's public SoundCloud profile, such as "https://soundcloud.com/name". */
   soundcloudProfile: string;
   recent: string[];
+  /** Sets, gigs, smart crates and mix points. */
+  planner: boolean;
+  /** The track list's optional columns that are shown, in order. */
+  columns: string[];
+  /** Inspector sections that are hidden. */
+  inspectorHidden: string[];
+  links: StickLink[];
 }
 
 export type SecretName = "chatgptLogin" | "spotifyRefreshToken" | "soundcloudRefreshToken" | "spotifyClientSecret" | "soundcloudClientSecret" | "anthropicApiKey" | "openaiApiKey" | "geminiApiKey" | "mistralApiKey" | "customApiKey" | "omlxApiKey" | "openrouterApiKey";
@@ -320,6 +327,8 @@ export interface SettingsView {
   version: string;
   /** macOS 26+ has Liquid Glass. */
   glassSupported: boolean;
+  /** Windows: Mica is behind the window. */
+  mica?: boolean;
   /** This build can sign in to SoundCloud. */
   soundcloudSignIn: boolean;
 }
@@ -328,6 +337,35 @@ export interface Volume {
   path: string;
   name: string;
   hasExport: boolean;
+  /** Its id, if it was ever linked to another stick. */
+  stickId?: string | null;
+}
+
+/** Two sticks that sync with each other. */
+export interface StickLink {
+  a: string;
+  b: string;
+  aName: string;
+  bName: string;
+  synced?: number | null;
+}
+
+export interface SyncPlan {
+  /** Files to copy to a and to b, and their size. */
+  copy: [number, number];
+  bytes: [number, number];
+  /** Files moved aside on a and on b (removed on the other). */
+  remove: [number, number];
+  conflicts: string[];
+}
+
+export interface SyncReport {
+  copied: [number, number];
+  removed: [number, number];
+  playlists: [number, number];
+  planned: number;
+  conflicts: string[];
+  errors: [string, string][];
 }
 
 export interface Report {
@@ -364,6 +402,10 @@ export const api = {
   clearCache: () => invoke<number>("clear_cache"),
   cacheSize: () => invoke<number>("cache_size"),
   listVolumes: () => invoke<Volume[]>("list_volumes"),
+  linkSticks: (a: string, b: string) => invoke<void>("link_sticks", { a, b }),
+  unlinkSticks: (id: string) => invoke<void>("unlink_sticks", { id }),
+  syncPlan: (a: string, b: string) => invoke<SyncPlan>("sync_plan", { a, b }),
+  syncSticks: (a: string, b: string) => invoke<SyncReport>("sync_sticks", { a, b }),
   openLibrary: (path: string) => invoke<LibraryView>("open_library", { path }),
   getLibrary: () => invoke<LibraryView>("get_library"),
   updateTrack: (id: string, proposed: Tags, skip: boolean) => invoke<TrackItem>("update_track", { id, proposed, skip }),
@@ -389,6 +431,8 @@ export const api = {
   nativeToolbar: (state: unknown) => invoke<void>("native_toolbar", { state }),
   nativeInspector: (view: unknown) => invoke<void>("native_inspector", { view }),
   nativeImport: (state: unknown) => invoke<void>("native_import", { state }),
+  /** macOS: the Apply sheet's view, or { open: false }. */
+  nativeApply: (state: unknown) => invoke<void>("native_apply", { state }),
   clearArtwork: (id: string) => invoke<TrackItem>("clear_artwork", { id }),
   importPlaylist: (url: string) => invoke<Playlist>("import_playlist", { url }),
   /** A SoundCloud track link for one file: its cover and details, applied. */

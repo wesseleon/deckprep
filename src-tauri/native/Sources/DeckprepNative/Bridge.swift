@@ -82,6 +82,12 @@ public func dpImportUpdate(_ json: UnsafePointer<CChar>) {
     DispatchQueue.main.async { ImportController.shared.update(data) }
 }
 
+@_cdecl("dp_apply_update")
+public func dpApplyUpdate(_ json: UnsafePointer<CChar>) {
+    let data = Data(String(cString: json).utf8)
+    DispatchQueue.main.async { ApplyController.shared.update(data) }
+}
+
 @_cdecl("dp_about_show")
 public func dpAboutShow(_ json: UnsafePointer<CChar>) {
     let v = decode(json)

@@ -180,7 +180,8 @@ function Scrubber({ duration, cues = [] }: { duration: number; cues?: CuePoint[]
 }
 
 /** Now playing: a floating glass bar over the bottom of the list, as Music's mini player. */
-export function PlayerBar({ queue }: { queue: TrackItem[] }) {
+/** `onShow`: the cover or title was clicked, to go to the track in the list. */
+export function PlayerBar({ queue, onShow }: { queue: TrackItem[]; onShow?: (t: TrackItem) => void }) {
   const pl = usePlayer();
   useEffect(() => player.setQueue(queue), [queue]);
   if (!pl.track) return null;
@@ -199,12 +200,14 @@ export function PlayerBar({ queue }: { queue: TrackItem[] }) {
           <Icon name="next" small />
         </button>
       </div>
-      <CoverArt art={t.proposedArt ?? t.currentArt} size="thumb" />
+      <button type="button" className="player__show" onClick={() => onShow?.(t)} aria-label="Show in the list" title="Show in the list">
+        <CoverArt art={t.proposedArt ?? t.currentArt} size="thumb" />
+      </button>
       <div className="player__now">
-        <div className="player__meta">
+        <button type="button" className="player__meta player__show" onClick={() => onShow?.(t)} title="Show in the list">
           <span className="player__title">{t.proposed.title || t.fileName}</span>
           <span className="player__artist">{pl.error ?? t.proposed.artist}</span>
-        </div>
+        </button>
         <Scrubber duration={pl.duration} cues={t.cues} />
       </div>
       <button type="button" className="player__button player__close" onClick={() => player.stop()} aria-label="Stop playing" title="Stop playing">

@@ -31,6 +31,8 @@ interface Props {
   onCheck: (ids: string[]) => void;
   /** The stick's median loudness, LUFS, for the meter's tick. */
   loudnessMedian: number | null;
+  /** Sections turned off in Settings → View. */
+  hidden?: string[];
 }
 
 /** The hot cue edits both inspectors offer. */
@@ -170,7 +172,8 @@ function SoundcloudLink({ t, busy, onLookUp }: { t: TrackItem; busy: boolean; on
   );
 }
 
-function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onSoundcloud, onClearArt, onReveal, onCues, onSuggestCues, onFavorite, onCheck, loudnessMedian }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
+function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onSoundcloud, onClearArt, onReveal, onCues, onSuggestCues, onFavorite, onCheck, loudnessMedian, hidden = [] }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
+  const on = (section: string) => !hidden.includes(section);
   const pl = usePlayer();
   const playing = pl.track?.id === t.id && pl.playing;
   const [draft, setDraft] = useDraft(t);
@@ -292,6 +295,7 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           {text("remixer", "Remixer")}
         </FormRows>
       </FieldGroup>
+      {on("album") && (
       <FieldGroup title="Album">
         <FormRows>
           {text("album", "Album")}
@@ -301,6 +305,8 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           {num("year", "Year")}
         </FormRows>
       </FieldGroup>
+      )}
+      {on("sound") && (
       <FieldGroup title="Sound">
         <FormRows>
           {text("genre", "Genre")}
@@ -320,17 +326,20 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           {text("label", "Label")}
         </FormRows>
       </FieldGroup>
-      <HotCues t={t} onCues={onCues} onSuggest={onSuggestCues} />
+      )}
+      {on("cues") && <HotCues t={t} onCues={onCues} onSuggest={onSuggestCues} />}
+      {on("more") && (
       <FieldGroup title="More">
         <FormRows>
           {text("comment", "Comment")}
           {text("isrc", "ISRC")}
         </FormRows>
       </FieldGroup>
+      )}
 
       <SoundcloudLink key={t.id} t={t} busy={busy} onLookUp={(url) => onSoundcloud(t.id, url)} />
 
-      {t.candidates.length > 0 && (
+      {on("matches") && t.candidates.length > 0 && (
         <FieldGroup title="Matches">
           <FormRows>
             {t.candidates.slice(0, 5).map((c, i) => (
@@ -340,7 +349,7 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
         </FieldGroup>
       )}
 
-      {a && (
+      {on("analysis") && a && (
         <FieldGroup title="Analysis">
           <FormRows>
             <FormRow label="Tempo" readOnly>
@@ -371,12 +380,13 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
         </FieldGroup>
       )}
 
-      {a?.lufs != null && (
+      {on("loudness") && a?.lufs != null && (
         <FieldGroup title="Loudness">
           <LoudnessMeter lufs={a.lufs} peakDb={a.peakDb} median={loudnessMedian} />
         </FieldGroup>
       )}
 
+      {on("quality") && (
       <FieldGroup title="Quality">
         {qualityIssues(t).map((q) => (
           <p key={q.kind} className="notice notice--orange">
@@ -394,7 +404,9 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           </FormNote>
         )}
       </FieldGroup>
+      )}
 
+      {on("file") && (
       <FieldGroup title="File">
         {t.error && <p className="notice notice--red">{t.error}</p>}
         {t.fixExtension && (
@@ -425,6 +437,7 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           </FormRow>
         </FormRows>
       </FieldGroup>
+      )}
       <FieldGroup>
         <FormRows>
           <FormRow label="Leave Out When Applying" readOnly>
@@ -646,8 +659,8 @@ function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
   const view = useMemo(() => nativeView(p.tracks, p.notation, loadedId, checking, pl.playing, p.loudnessMedian, wave), [p.tracks, p.notation, loadedId, checking, pl.playing, p.loudnessMedian, wave]);
   const visible = !p.covered && (p.shown !== false || sliding);
   useEffect(() => {
-    if (rect) api.nativeInspector({ visible, frame: rect, busy: p.busy, ...view }).catch(() => {});
-  }, [rect, view, p.busy, visible]);
+    if (rect) api.nativeInspector({ visible, frame: rect, busy: p.busy, hidden: p.hidden ?? [], ...view }).catch(() => {});
+  }, [rect, view, p.busy, visible, p.hidden]);
 
   const latest = useRef(p);
   latest.current = p;

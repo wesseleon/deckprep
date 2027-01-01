@@ -54,7 +54,7 @@ struct TourView: View {
     @StateObject private var at: TourStep
     private var step: Int { at.value }
     @StateObject private var connecting = Connecting()
-    private let last = 3
+    private let last = 4
 
     init(m: SettingsModel, start: Int = 0, done: @escaping () -> Void) {
         self.m = m
@@ -69,8 +69,9 @@ struct TourView: View {
             Group {
                 switch step {
                 case 0: welcome
-                case 1: services
-                case 2: ai
+                case 1: features
+                case 2: services
+                case 3: ai
                 default: ready
                 }
             }
@@ -140,6 +141,36 @@ struct TourView: View {
         .padding(.horizontal, 56)
     }
 
+    private var features: some View {
+        VStack(spacing: 0) {
+            header("Choose What You Use", "Turn on what fits how you play. Tempo, key and the Pioneer library are always there.")
+            Form {
+                Section {
+                    featureToggle("writeTags", "tag", "Write tags into files", "Title, artist, BPM, key and covers go into the files, so every app and player sees them.")
+                    featureToggle("rename", "pencil", "Rename files after their tags", "“01_track_final.mp3” becomes “Artist - Title.mp3”. Files without a title keep their name.")
+                    featureToggle("engineLibrary", "externaldrive", "Also for Denon and Numark players", "Writes an Engine DJ library next to rekordbox’s, for the SC6000, Prime 4 and others.")
+                    featureToggle("planner", "calendar", "Sets, gigs and smart crates", "Plan a night in chapters, see mix points between tracks and build crates from rules.")
+                } footer: {
+                    hint("All of these are in Settings too.")
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .frame(width: 600)
+        }
+    }
+
+    private func featureToggle(_ key: String, _ symbol: String, _ title: String, _ text: String) -> some View {
+        Toggle(isOn: m.bool(key)) {
+            Label {
+                Text(title)
+                hint(text)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(.tint)
+            }
+        }
+    }
+
     private var services: some View {
         VStack(spacing: 0) {
             header("Connect Your Services", "Deckprep looks up missing details and brings in playlists. Deezer and Apple Music work right away; the others need an app of your own.")
@@ -202,6 +233,10 @@ struct TourView: View {
             Form {
                 Section {
                     LabeledContent("Online lookups", value: online ? "Deezer and Apple Music" : "Off")
+                    LabeledContent("On the stick", value: ["Pioneer library",
+                                                          (m.s["engineLibrary"] as? Bool) == true ? "Engine DJ library" : nil,
+                                                          (m.s["writeTags"] as? Bool) == true ? "tags in the files" : nil,
+                                                          (m.s["rename"] as? Bool) == true ? "files renamed" : nil].compactMap { $0 }.joined(separator: ", "))
                     LabeledContent("Playlists", value: ["Deezer", spotify ? "Spotify" : "Spotify (up to 100 tracks)", "SoundCloud"].joined(separator: ", "))
                     LabeledContent("Fix Names", value: aiReady ? (aiProvider?.name ?? "") : "Not set up")
                 } footer: {

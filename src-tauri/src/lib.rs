@@ -153,6 +153,8 @@ struct SettingsView {
     secrets: Vec<String>,
     version: String,
     glass_supported: bool,
+    /// Windows: Mica is behind the window, so it can be see-through.
+    mica: bool,
     /// This build can sign in to SoundCloud (its helper is set up).
     soundcloud_sign_in: bool,
 }
@@ -196,11 +198,13 @@ fn native_view(app: &AppHandle, v: &SettingsView) -> serde_json::Value {
 fn settings_view(app: &AppHandle) -> SettingsView {
     let s = app.state::<AppState>().settings.lock().unwrap().clone();
     let secrets = settings::saved_secrets();
-    SettingsView { settings: s, secrets, version: app.package_info().version.to_string(), glass_supported: GLASS_SUPPORTED.load(Ordering::Relaxed), soundcloud_sign_in: deckprep_core::connect::soundcloud_ready() }
+    SettingsView { settings: s, secrets, version: app.package_info().version.to_string(), glass_supported: GLASS_SUPPORTED.load(Ordering::Relaxed), mica: MICA.load(Ordering::Relaxed), soundcloud_sign_in: deckprep_core::connect::soundcloud_ready() }
 }
 
 /// Whether this Mac has Liquid Glass (macOS 26 and newer).
 static GLASS_SUPPORTED: AtomicBool = AtomicBool::new(false);
+/// Whether Mica could be put behind the window (Windows 11).
+static MICA: AtomicBool = AtomicBool::new(false);
 
 /// The main window's backdrop: Liquid Glass, or the classic sidebar material.
 fn apply_material(window: &tauri::WebviewWindow, glass: bool) {
@@ -221,7 +225,7 @@ fn apply_material(window: &tauri::WebviewWindow, glass: bool) {
         }
     }
     #[cfg(target_os = "windows")]
-    let _ = window_vibrancy::apply_mica(window, None);
+    MICA.store(window_vibrancy::apply_mica(window, None).is_ok(), Ordering::Relaxed);
     #[cfg(target_os = "linux")]
     let _ = (window, glass);
 }
@@ -483,6 +487,15 @@ fn show_about(app: AppHandle, view: serde_json::Value) {
 
 /// The Import sheet (macOS): a real AppKit sheet, so it has Liquid Glass. The web view keeps
 /// the state and sends it whole; the sheet answers with "import" events.
+/// macOS: the Apply sheet's view (Apply.swift), or { open: false }.
+#[tauri::command]
+fn native_apply(app: AppHandle, state: serde_json::Value) {
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(move || native::apply_update(&state));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, state);
+}
+
 #[tauri::command]
 fn native_import(app: AppHandle, state: serde_json::Value) {
     #[cfg(target_os = "macos")]
@@ -514,7 +527,7 @@ fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
             let value = v["value"].as_str().unwrap_or_default().to_string();
             let _ = set_secret(app.clone(), name, value);
         }
-        "toolbar" | "chrome" | "inspector" | "import" => {
+        "toolbar" | "chrome" | "inspector" | "import" | "apply" => {
             let _ = app.emit_to("main", kind, v);
         }
         "action" => match v["id"].as_str().unwrap_or_default() {
@@ -732,6 +745,11 @@ async fn open_library(app: AppHandle, path: String) -> Result<LibraryView, Strin
                 .unwrap_or_default();
             playlists.push(Playlist { id: format!("stick:{}", n.id), name: n.name.clone(), source: "stick".into(), url: None, track_ids: ids, missing: vec![] });
         }
+    }
+    // Playlists from a linked stick, waiting for the next Apply to be written here.
+    for w in deckprep_core::sync::waiting(&scan.root) {
+        playlists.retain(|p| p.name != w.name);
+        playlists.push(w);
     }
     // Keep imported playlists when the same library is reopened.
     let same = lib.root.as_ref() == Some(&scan.root);
@@ -1440,6 +1458,10 @@ async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
     .inspect_err(|_| state.applying.store(false, Ordering::SeqCst))?;
     // Applied: what's left unapplied is saved again from the new state.
     session::remove(&session::file(&settings::cache_dir(), &root));
+    // Playlists a linked stick's sync brought are in this stick's library now.
+    if Path::new(&report.destination) == root {
+        let _ = std::fs::remove_file(deckprep_core::sync::synced_file(&root));
+    }
     // Sets, gigs and crates travel with the stick.
     if planner != Default::default() {
         let _ = deckprep_core::planner::save(&deckprep_core::planner::stick_file(&root), &planner);
@@ -1447,6 +1469,130 @@ async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
     // Read the result back, so every status reflects what's on the stick now.
     let _ = open_library(app.clone(), root.to_string_lossy().to_string()).await;
     state.applying.store(false, Ordering::SeqCst);
+    Ok(report)
+}
+
+// ---------- Linked sticks ----------
+
+/// Links two sticks (by path), so they sync when both are plugged in. A stick has one partner.
+#[tauri::command]
+fn link_sticks(app: AppHandle, a: String, b: String) -> Result<(), String> {
+    use deckprep_core::sync;
+    let (pa, pb) = (PathBuf::from(&a), PathBuf::from(&b));
+    let (ida, idb) = (sync::ensure_id(&pa).map_err(|e| e.to_string())?, sync::ensure_id(&pb).map_err(|e| e.to_string())?);
+    if ida == idb {
+        return Err("That's the same stick.".into());
+    }
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.settings.lock().unwrap();
+        s.links.retain(|l| ![&l.a, &l.b].iter().any(|x| **x == ida || **x == idb));
+        s.links.push(settings::Link { a: ida, b: idb, a_name: name(&pa), b_name: name(&pb), synced: None });
+        settings::save(&s).map_err(|e| e.to_string())?;
+    }
+    settings_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn unlink_sticks(app: AppHandle, id: String) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let mut s = state.settings.lock().unwrap();
+        s.links.retain(|l| l.a != id && l.b != id);
+        settings::save(&s).map_err(|e| e.to_string())?;
+    }
+    settings_changed(&app);
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPlan {
+    /// Files to copy to a and to b, and their size.
+    copy: [usize; 2],
+    bytes: [u64; 2],
+    /// Files to move aside on a and on b (removed on the other).
+    remove: [usize; 2],
+    conflicts: Vec<String>,
+}
+
+/// What syncing two linked sticks will do, before anything is written.
+#[tauri::command]
+async fn sync_plan(a: String, b: String) -> Result<SyncPlan, String> {
+    use deckprep_core::sync::{self, Step};
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = sync::plan(Path::new(&a), Path::new(&b)).map_err(|e| e.to_string())?;
+        let mut out = SyncPlan { copy: [0, 0], bytes: p.bytes, remove: [0, 0], conflicts: p.conflicts };
+        for s in &p.steps {
+            match s {
+                Step::Copy { from, .. } => out.copy[1 - *from as usize] += 1,
+                Step::Remove { from, .. } => out.remove[1 - *from as usize] += 1,
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Makes two linked sticks match: music, playlists, sets, gigs and crates (sync.rs).
+#[tauri::command]
+async fn sync_sticks(app: AppHandle, a: String, b: String) -> Result<deckprep_core::sync::Report, String> {
+    use deckprep_core::{planner, sync};
+    let state = app.state::<AppState>();
+    let (pa, pb) = (PathBuf::from(&a), PathBuf::from(&b));
+    let cache = settings::cache_dir();
+    // The open library's unapplied playlists and planner edits count too.
+    let (open_root, open_playlists, open_planner) = {
+        let lib = state.library.lock().unwrap();
+        (lib.root.clone(), lib.playlists.iter().filter(|p| p.source != "folder" && p.source != "stick").cloned().collect::<Vec<_>>(), lib.planner.clone())
+    };
+    for root in [&pa, &pb] {
+        let latest = if open_root.as_ref() == Some(root) { Some(open_planner.clone()) } else { planner::load(&planner::cache_file(&cache, root)) };
+        if let Some(p) = latest.filter(|p| *p != Default::default()) {
+            let _ = planner::save(&planner::stick_file(root), &p);
+        }
+    }
+    let app2 = app.clone();
+    let (pa2, pb2, open2) = (pa.clone(), pb.clone(), open_root.clone());
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        let lists = |root: &Path| {
+            let mut v = sync::stick_playlists(root);
+            if open2.as_deref() == Some(root) {
+                for p in &open_playlists {
+                    v.retain(|x| x.name != p.name);
+                    v.push(p.clone());
+                }
+            }
+            v
+        };
+        let (la, lb) = (lists(&pa2), lists(&pb2));
+        sync::sync(&pa2, &pb2, [&la, &lb], &|p| progress(&app2, "sync", p.done, p.total, &p.current)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    // The merged planner replaces the cached working copies, so it's what the app shows.
+    if let Some(joined) = planner::load(&planner::stick_file(&pa)) {
+        for root in [&pa, &pb] {
+            let _ = planner::save(&planner::cache_file(&cache, root), &joined);
+        }
+    }
+    {
+        let (ida, idb) = (sync::read_id(&pa), sync::read_id(&pb));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).ok();
+        let mut s = state.settings.lock().unwrap();
+        for l in s.links.iter_mut().filter(|l| [Some(&l.a), Some(&l.b)].contains(&ida.as_ref()) && [Some(&l.a), Some(&l.b)].contains(&idb.as_ref())) {
+            l.synced = now;
+        }
+        let _ = settings::save(&s);
+    }
+    settings_changed(&app);
+    // An open stick shows what it has now.
+    if let Some(root) = open_root.filter(|r| *r == pa || *r == pb) {
+        let _ = open_library(app.clone(), root.to_string_lossy().to_string()).await;
+    }
     Ok(report)
 }
 
@@ -1503,6 +1649,11 @@ pub fn run() {
             native_toolbar,
             native_inspector,
             native_import,
+            native_apply,
+            link_sticks,
+            unlink_sticks,
+            sync_plan,
+            sync_sticks,
             test_ai,
             set_artwork_data,
             open_help,

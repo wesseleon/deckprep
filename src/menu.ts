@@ -10,12 +10,23 @@ import { AUTHOR, AUTHOR_URL, DONATE_URL } from "./config";
 
 /** AppKit's About panel, with the LEEEON mark in the credit line. */
 async function showAbout() {
-  const bytes = new Uint8Array(await (await fetch(appIcon)).arrayBuffer());
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   await invoke("show_about", {
-    view: { name: "Deckprep", version: await getVersion(), author: AUTHOR, url: AUTHOR_URL, legal: "© 2026 · MIT licence", icon: btoa(bin) },
+    view: { name: "Deckprep", version: await getVersion(), author: AUTHOR, url: AUTHOR_URL, legal: "© 2026 · MIT licence", icon: await iconData() },
   });
+}
+
+/** The app icon as base64, for a dev run, which has no app bundle to take it from. A built
+ *  app's page may not fetch its own files (connect-src in tauri.conf.json), and doesn't need
+ *  to: the panel then shows the bundle's icon. */
+async function iconData(): Promise<string | undefined> {
+  try {
+    const bytes = new Uint8Array(await (await fetch(appIcon)).arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  } catch {
+    return undefined;
+  }
 }
 
 export interface MenuActions {

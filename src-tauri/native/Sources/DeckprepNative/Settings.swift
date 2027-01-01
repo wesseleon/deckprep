@@ -49,6 +49,17 @@ final class SettingsModel: ObservableObject {
                 set: { self.setOutput(k, $0 == "keep" ? NSNull() : (Int($0) ?? 0) as Any) })
     }
     func has(_ secret: String) -> Bool { secrets.contains(secret) }
+
+    /// Whether `item` is in the list setting `k`, as a checkbox. `order` keeps the list in a fixed order.
+    func member(_ k: String, _ item: String, order: [String], fallback: [String] = []) -> Binding<Bool> {
+        Binding(
+            get: { ((self.s[k] as? [String]) ?? fallback).contains(item) },
+            set: { on in
+                let now = Set((self.s[k] as? [String]) ?? fallback)
+                self.s[k] = order.filter { $0 == item ? on : now.contains($0) }
+                self.commit()
+            })
+    }
 }
 
 // MARK: - Rows
@@ -280,6 +291,64 @@ struct GeneralPane: View {
             m.objectWillChange.send()
         }
         if let w = SettingsController.shared.window { p.beginSheetModal(for: w, completionHandler: done) } else { done(p.runModal()) }
+    }
+}
+
+// The same lists as src/columns.ts.
+let columnChoices: [(String, String)] = [
+    ("album", "Album"), ("albumArtist", "Album Artist"), ("remixer", "Remixer"), ("genre", "Genre"), ("label", "Label"),
+    ("year", "Year"), ("trackNumber", "Track Number"), ("bpm", "BPM"), ("key", "Key"), ("energy", "Energy"),
+    ("lufs", "Loudness (LUFS)"), ("cues", "Hot Cues"), ("duration", "Time"), ("format", "Format"), ("bitrate", "Bit Rate"),
+    ("sampleRate", "Sample Rate"), ("size", "Size"), ("comment", "Comment"), ("isrc", "ISRC"), ("folder", "Folder"), ("fileName", "File Name"),
+]
+let defaultColumns = ["album", "genre", "bpm", "key", "energy", "lufs", "duration", "format"]
+let inspectorSections: [(String, String)] = [
+    ("album", "Album"), ("sound", "Sound (genre, BPM, key)"), ("cues", "Hot Cues"), ("more", "More (label, comment, ISRC)"),
+    ("matches", "Matches"), ("analysis", "Analysis"), ("loudness", "Loudness"), ("quality", "Quality"), ("file", "File"),
+]
+
+/// What Deckprep shows: features, the track list's columns and the inspector's sections.
+struct DisplayPane: View {
+    @ObservedObject var m: SettingsModel
+    private let grid = [GridItem(.adaptive(minimum: 150), alignment: .leading)]
+
+    var body: some View {
+        pane {
+            Section {
+                Toggle(isOn: m.bool("planner")) {
+                    Text("Sets, gigs and smart crates")
+                    hint("Plan sets in chapters, see mix points and build crates from rules.")
+                }
+                Toggle(isOn: m.bool("engineLibrary")) {
+                    Text("Also for Denon and Numark players")
+                    hint("Writes an Engine DJ library next to rekordbox’s.")
+                }
+            } header: { Text("Features") } footer: {
+                hint("Turned off, a feature leaves the sidebar and the menus. What it made stays, and comes back when you turn it on.")
+            }
+            Section {
+                LazyVGrid(columns: grid, alignment: .leading, spacing: 8) {
+                    ForEach(columnChoices, id: \.0) { c in
+                        Toggle(c.1, isOn: m.member("columns", c.0, order: columnChoices.map(\.0), fallback: defaultColumns))
+                            .toggleStyle(.checkbox)
+                    }
+                }
+            } header: { Text("Columns") } footer: {
+                hint("Right-click the list’s header to change them there too. Narrow windows drop some to keep titles readable.")
+            }
+            Section {
+                LazyVGrid(columns: grid, alignment: .leading, spacing: 8) {
+                    ForEach(inspectorSections, id: \.0) { c in
+                        // Stored as the hidden ones, so new sections show by default.
+                        let hidden = m.member("inspectorHidden", c.0, order: inspectorSections.map(\.0))
+                        Toggle(c.1, isOn: Binding(get: { !hidden.wrappedValue }, set: { hidden.wrappedValue = !$0 }))
+                            .toggleStyle(.checkbox)
+                    }
+                }
+            } header: { Text("Track Details") } footer: {
+                hint("The sections the inspector shows for a track. Title and artist always show.")
+            }
+        }
     }
 }
 
@@ -741,6 +810,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     static let panes: [(id: String, label: String, symbol: String)] = [
         ("general", "General", "gearshape"),
+        ("display", "View", "rectangle.split.3x1"),
         ("output", "File Format", "waveform"),
         ("analysis", "Analysis", "metronome"),
         ("services", "Services", "link"),
@@ -763,6 +833,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     private func view(for id: String) -> AnyView {
         switch id {
+        case "display": AnyView(DisplayPane(m: model))
         case "output": AnyView(FormatPane(m: model))
         case "analysis": AnyView(AnalysisPane(m: model))
         case "services": AnyView(ServicesPane(m: model))

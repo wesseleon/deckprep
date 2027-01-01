@@ -8,8 +8,8 @@ import { AppIcon, Badge, BrandMark, Button, Icon, Switch, TextField, type IconNa
 
 export const ONBOARDED_KEY = "onboarded";
 
-type Step = "welcome" | "services" | "ai" | "done";
-const STEPS: Step[] = ["welcome", "services", "ai", "done"];
+type Step = "welcome" | "features" | "services" | "ai" | "done";
+const STEPS: Step[] = ["welcome", "features", "services", "ai", "done"];
 
 const FEATURES: { icon: IconName; tone: "orange" | "pink" | "purple" | "lime"; title: string; text: string }[] = [
   {
@@ -149,6 +149,30 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
           </>
         )}
 
+        {step === "features" && (
+          <>
+            <header className="onboard__head">
+              <h2 id="onboard-title">Choose what you use</h2>
+              <p>Turn on what fits how you play. Tempo, key and the Pioneer library are always there.</p>
+            </header>
+            <div className="onboard__group">
+              <Row mark={<BrandMark icon="tag" />} title="Write tags into files" detail="Title, artist, BPM, key and covers go into the files, so every app and player sees them.">
+                <Switch label="Write tags into files" checked={!!s?.writeTags} onChange={(v) => save({ writeTags: v })} />
+              </Row>
+              <Row mark={<BrandMark icon="edit" />} title="Rename files after their tags" detail="“01_track_final.mp3” becomes “Artist - Title.mp3”. Files without a title keep their name.">
+                <Switch label="Rename files after their tags" checked={!!s?.rename} onChange={(v) => save({ rename: v })} />
+              </Row>
+              <Row mark={<BrandMark icon="drive" />} title="Also for Denon and Numark players" detail="Writes an Engine DJ library next to rekordbox’s, for the SC6000, Prime 4 and others.">
+                <Switch label="Also for Denon and Numark players" checked={!!s?.engineLibrary} onChange={(v) => save({ engineLibrary: v })} />
+              </Row>
+              <Row mark={<BrandMark icon="set" />} title="Sets, gigs and smart crates" detail="Plan a night in chapters, see mix points between tracks and build crates from rules.">
+                <Switch label="Sets, gigs and smart crates" checked={s?.planner !== false} onChange={(v) => save({ planner: v })} />
+              </Row>
+            </div>
+            <p className="onboard__note">All of these are in Settings too.</p>
+          </>
+        )}
+
         {step === "services" && (
           <>
             <header className="onboard__head">
@@ -260,6 +284,11 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
             </header>
             <div className="onboard__group">
               <Row mark={<BrandMark brand="globe" icon="globe" />} title="Online lookups" detail={s?.online ? "Deezer and Apple Music" : "Off. Only the tags already in your files are used."} />
+              <Row
+                mark={<BrandMark icon="drive" />}
+                title="On the stick"
+                detail={["Pioneer library", s?.engineLibrary && "Engine DJ library", s?.writeTags && "tags in the files", s?.rename && "files renamed"].filter(Boolean).join(", ")}
+              />
               <Row
                 mark={<BrandMark brand="spotify" />}
                 title="Playlists"

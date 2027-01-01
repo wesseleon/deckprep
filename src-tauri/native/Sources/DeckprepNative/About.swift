@@ -60,8 +60,11 @@ enum AboutPanel {
             options[.applicationVersion] = version
             options[.version] = ""
         }
+        // Given by a dev run; a built app's own icon is used otherwise.
         if let b64 = v["icon"] as? String, let data = Data(base64Encoded: b64), let icon = NSImage(data: data) {
             options[.applicationIcon] = icon
+        } else {
+            options[.applicationIcon] = NSApp.applicationIconImage
         }
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: options)

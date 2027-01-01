@@ -20,7 +20,7 @@ pub fn is_audio(path: &Path) -> bool {
 }
 
 /// Folders that are never music: the export itself and OS clutter.
-fn skipped(name: &str) -> bool {
+pub fn skipped(name: &str) -> bool {
     name.starts_with('.')
         || name.starts_with("._")
         || matches!(name, "PIONEER" | "System Volume Information" | "$RECYCLE.BIN" | "Contents.deckprep-tmp")
