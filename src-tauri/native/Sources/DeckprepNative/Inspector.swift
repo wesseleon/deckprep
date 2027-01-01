@@ -386,12 +386,25 @@ private struct SoundCloudSection: View {
 
     var body: some View {
         Section {
-            TextField("Track Link", text: $link.value, prompt: Text("soundcloud.com/artist/track"))
-                .onSubmit(lookUp)
-            Button("Look Up", action: lookUp)
-                .disabled(!ok || busy)
-                .help("Takes the track’s cover, title, artist, genre and year from its SoundCloud page")
-        } header: { Text("SoundCloud") }
+            // A search tool, not a field of the track: paste where the song lives, Deckprep reads it.
+            HStack(spacing: 6) {
+                Image(systemName: "link").foregroundStyle(.secondary)
+                TextField("Find by link", text: $link.value, prompt: Text("Paste a SoundCloud link"))
+                    .textFieldStyle(.plain)
+                    .labelsHidden()
+                    .onSubmit(lookUp)
+                Button(action: lookUp) { Text(busy ? "Finding…" : "Find") }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!ok || busy)
+                    .help("Takes the track’s cover, title, artist, genre and year from its SoundCloud page")
+            }
+        } header: {
+            Text("Not Found?")
+        } footer: {
+            Text("Paste the song’s SoundCloud page and Deckprep takes its cover and details from there.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -474,7 +487,6 @@ private struct OneTrack: View {
                 field("comment", "Comment")
                 field("isrc", "ISRC")
             } }
-            SoundCloudSection(m: m, busy: busy).id(t.id)
             if on("matches"), !t.candidates.isEmpty {
                 Section("Matches") {
                     ForEach(t.candidates, id: \.index) { c in
@@ -482,6 +494,7 @@ private struct OneTrack: View {
                     }
                 }
             }
+            SoundCloudSection(m: m, busy: busy).id(t.id)
             if on("analysis"), !t.analysis.isEmpty {
                 Section("Analysis") {
                     ForEach(t.analysis, id: \.label) { r in

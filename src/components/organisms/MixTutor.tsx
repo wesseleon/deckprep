@@ -2,6 +2,7 @@ import { useEffect, useMemo, type KeyboardEvent } from "react";
 import { formatDuration, type Handover, type MixStyle, type TrackItem } from "../../api";
 import { levels, LEAD_BARS, mixer, useMixer } from "../../mixer";
 import { usePlayer } from "../../player";
+import { decodeWaveform, useWaveform } from "../../waveform";
 import { Button, Icon, Toggle } from "../atoms";
 
 const STYLES: { id: MixStyle; label: string; about: string }[] = [
@@ -17,8 +18,23 @@ const isDnb = (bpm: number) => bpm >= 160 && bpm <= 185;
 
 /** The timeline's width in viewBox units; lanes are drawn in these. */
 const W = 1000;
-const LANE = 28;
-const GAP = 8;
+const LANE = 44;
+const GAP = 10;
+/** Height of the bass strip under each lane's waveform. */
+const BASS = 5;
+/** Columns in a track's waveform data. */
+const COLS = 400;
+
+/** "Cue B", "Cut A": the deck letters in a step as small deck badges. */
+function withDecks(text: string) {
+  return text.split(/\b([AB])\b/).map((part, i) =>
+    part === "A" || part === "B" ? (
+      <span key={i} className={`deck-badge deck-badge--${part.toLowerCase()}`}>{part}</span>
+    ) : (
+      part
+    ),
+  );
+}
 const SAMPLES = 240;
 
 /** Step-by-step moves for one transition, with a two-deck preview you can play and repeat. */
@@ -26,6 +42,8 @@ export function MixTutor({ a, b, handover, onStyle, doubleDrop, onDoubleDrop }: 
   const t = handover.transition;
   const bar = bpmOf(a) > 0 ? 240 / bpmOf(a) : 2;
   const mix = useMixer();
+  const waveA = useWaveform(a);
+  const waveB = useWaveform(b);
   const main = usePlayer();
 
   useEffect(() => {
@@ -57,19 +75,47 @@ export function MixTutor({ a, b, handover, onStyle, doubleDrop, onDoubleDrop }: 
         const yes = on(p.l);
         if (yes && start === null) start = p.s;
         if ((!yes || i === pts.length - 1) && start !== null) {
-          runs.push(`M${x(start).toFixed(1)} ${foot - 6}H${x(p.s).toFixed(1)}V${foot}H${x(start).toFixed(1)}Z`);
+          runs.push(`M${x(start).toFixed(1)} ${foot - BASS}H${x(p.s).toFixed(1)}V${foot}H${x(start).toFixed(1)}Z`);
           start = null;
         }
       });
       return runs.join(" ");
     };
+    // Each deck's waveform, mirrored in its lane: once as a ghost at full size, once scaled by
+    // its fader, so a fade reads as the waveform shrinking. B's time follows its pitch.
+    const wave = (lane: number, b64: string, dur: number, deckAt: (s: number) => number | null, level: (l: ReturnType<typeof levels>) => number) => {
+      if (!b64 || dur <= 0) return { ghost: "", live: "" };
+      const cols = decodeWaveform(b64);
+      const mid = lane * (LANE + GAP) + (LANE - BASS) / 2;
+      const half = (LANE - BASS) / 2 - 1;
+      const step = W / SAMPLES;
+      let ghost = "";
+      let live = "";
+      pts.forEach((p, i) => {
+        const at = deckAt(p.s);
+        if (at === null || at < 0 || at > dur) return;
+        const c = Math.min(COLS - 1, Math.floor((at / dur) * COLS));
+        const v = Math.max(cols[c * 3], cols[c * 3 + 1] * 0.9, cols[c * 3 + 2] * 0.7) / 255;
+        const x0 = (i * step).toFixed(1);
+        const w = (step * 0.8).toFixed(1);
+        const h = Math.max(0.6, v * half);
+        ghost += `M${x0} ${(mid - h).toFixed(1)}h${w}v${(h * 2).toFixed(1)}h-${w}Z`;
+        const lh = h * level(p.l);
+        if (lh > 0.3) live += `M${x0} ${(mid - lh).toFixed(1)}h${w}v${(lh * 2).toFixed(1)}h-${w}Z`;
+      });
+      return { ghost, live };
+    };
+    const durA = a.analysis?.duration ?? a.info.duration;
+    const durB = b.analysis?.duration ?? b.info.duration;
     return {
+      waveA: wave(0, waveA, durA, (s) => s, (l) => l.a),
+      waveB: wave(1, waveB, durB, (s) => (s < t.aStart ? null : t.bStart + (s - t.aStart) * (1 + t.pitch / 100)), (l) => l.b),
       a: area(0, (l) => l.a),
       b: area(1, (l) => l.b),
       aBass: bass(0, (l) => l.a > 0.01 && l.aBass > -1),
       bBass: bass(1, (l) => l.b > 0.01 && l.bBass > -1),
     };
-  }, [t, mix.from, mix.to]);
+  }, [t, mix.from, mix.to, waveA, waveB]);
 
   const phrases = useMemo(() => {
     const out: number[] = [];
@@ -134,9 +180,12 @@ export function MixTutor({ a, b, handover, onStyle, doubleDrop, onDoubleDrop }: 
 
       <div className="tutor__timeline">
         <span className="tutor__lane-names" aria-hidden>
-          <span>A</span>
-          <span>B</span>
+          <span className="deck-badge deck-badge--a deck-badge--large">A</span>
+          <span className="deck-badge deck-badge--b deck-badge--large">B</span>
         </span>
+        <div className="tutor__lane-wrap">
+        <span className="tutor__deck-title tutor__deck-title--a">{a.proposed.title || a.fileName}<span> · {a.proposed.artist}</span></span>
+        <span className="tutor__deck-title tutor__deck-title--b">{b.proposed.title || b.fileName}<span> · {b.proposed.artist}</span></span>
         <svg
           className="tutor__lanes"
           viewBox={`0 0 ${W} ${height}`}
@@ -157,15 +206,27 @@ export function MixTutor({ a, b, handover, onStyle, doubleDrop, onDoubleDrop }: 
           {phrases.map((s) => (
             <line key={s} className="tutor__phrase" x1={x(s)} x2={x(s)} y1={0} y2={height} vectorEffect="non-scaling-stroke" />
           ))}
-          <path className="tutor__fader tutor__fader--a" d={lanes.a} />
-          <path className="tutor__fader tutor__fader--b" d={lanes.b} />
-          <path className="tutor__bass" d={lanes.aBass} />
-          <path className="tutor__bass" d={lanes.bBass} />
+          {lanes.waveA.ghost || lanes.waveB.ghost ? (
+            <>
+              <path className="tutor__ghost tutor__ghost--a" d={lanes.waveA.ghost} />
+              <path className="tutor__ghost tutor__ghost--b" d={lanes.waveB.ghost} />
+              <path className="tutor__wave tutor__wave--a" d={lanes.waveA.live} />
+              <path className="tutor__wave tutor__wave--b" d={lanes.waveB.live} />
+            </>
+          ) : (
+            <>
+              <path className="tutor__fader tutor__fader--a" d={lanes.a} />
+              <path className="tutor__fader tutor__fader--b" d={lanes.b} />
+            </>
+          )}
+          <path className="tutor__bass tutor__bass--a" d={lanes.aBass} />
+          <path className="tutor__bass tutor__bass--b" d={lanes.bBass} />
           {marks.map((m) => (
             <line key={m.label} className="tutor__mark" x1={x(m.at)} x2={x(m.at)} y1={0} y2={height} vectorEffect="non-scaling-stroke" />
           ))}
           <line className="tutor__playhead" x1={x(mix.at)} x2={x(mix.at)} y1={0} y2={height} vectorEffect="non-scaling-stroke" />
         </svg>
+        </div>
         <div className="tutor__marks" aria-hidden>
           {marks.map((m) => (
             <span key={m.label} style={{ left: `${(x(m.at) / W) * 100}%` }}>
@@ -175,7 +236,7 @@ export function MixTutor({ a, b, handover, onStyle, doubleDrop, onDoubleDrop }: 
         </div>
       </div>
       <p className="tutor__legend">
-        Each lane is a deck’s fader; the strip along the bottom is its bass. Lines mark every 8 bars. Times are on A. Starts {LEAD_BARS} bars before B comes in.
+        Each deck’s waveform shrinks as its fader comes down; the strip under it shows when its bass is in. Lines mark every 8 bars. Times are on A. Starts {LEAD_BARS} bars before B comes in.
       </p>
 
       <div className="tutor__transport">
@@ -188,8 +249,13 @@ export function MixTutor({ a, b, handover, onStyle, doubleDrop, onDoubleDrop }: 
           <span>Repeat</span>
         </button>
         <span className="tutor__clock">
-          A {formatDuration(mix.at)}
-          {mix.at >= t.aStart && ` · B ${formatDuration(t.bStart + (mix.at - t.aStart) * (1 + t.pitch / 100))}`}
+          <span className="deck-badge deck-badge--a">A</span> {formatDuration(mix.at)}
+          {mix.at >= t.aStart && (
+            <>
+              {"  "}
+              <span className="deck-badge deck-badge--b">B</span> {formatDuration(t.bStart + (mix.at - t.aStart) * (1 + t.pitch / 100))}
+            </>
+          )}
         </span>
         {mix.error && <span className="tutor__error">{mix.error}</span>}
       </div>
@@ -200,7 +266,7 @@ export function MixTutor({ a, b, handover, onStyle, doubleDrop, onDoubleDrop }: 
             <button type="button" className={i === current ? "tutor__step tutor__step--now" : "tutor__step"} onClick={() => mixer.seek(s.at - 2 * bar)} title="Play from just before this move">
               <span className="tutor__step-time">{formatDuration(s.at)}</span>
               <span className="tutor__step-text">
-                <span className="tutor__step-action">{s.action}</span>
+                <span className="tutor__step-action">{withDecks(s.action)}</span>
                 <span className="tutor__step-detail">{s.detail}</span>
               </span>
             </button>

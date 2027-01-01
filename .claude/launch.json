@@ -4,8 +4,30 @@
     {
       "name": "deckprep-web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "--port", "1420", "--strictPort"],
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "1420",
+        "--strictPort"
+      ],
       "port": 1420
+    },
+    {
+      "name": "deckprep-site",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "site",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "4390",
+        "--strictPort"
+      ],
+      "port": 4390
     }
   ]
 }

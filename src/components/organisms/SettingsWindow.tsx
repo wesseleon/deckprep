@@ -69,7 +69,7 @@ function PrivacyPane({ view, set }: { view: SettingsView; set: <K extends keyof 
   return (
     <>
       <PrefGroup title="Online" footer={<>Tempo, key and waveforms are always worked out on this computer. No account, analytics or tracking. <button type="button" className="link" onClick={() => api.openHelp("privacy")}>What leaves your computer</button></>}>
-        <PrefRow title="Look up details online" description="Find Info sends artist and title to Deezer and Apple Music. Playlist links go to Spotify or SoundCloud.">
+        <PrefRow title="Look up details online" description="Find Info sends artist and title to Deezer and Apple Music, and to Spotify once you sign in. Playlist links go to Spotify or SoundCloud.">
           <Switch label="Look up details online" checked={s.online} onChange={(v) => set("online", v)} />
         </PrefRow>
         <PrefRow title="Check for updates" description="Asks GitHub for a new version when the app starts.">
@@ -108,6 +108,49 @@ function PrivacyPane({ view, set }: { view: SettingsView; set: <K extends keyof 
         </PrefRow>
       </PrefGroup>
     </>
+  );
+}
+
+const FIELDS: [string, string][] = [
+  ["artist", "Artist"], ["title", "Title"], ["remixer", "Remixer"], ["album", "Album"], ["albumArtist", "Album Artist"],
+  ["genre", "Genre"], ["label", "Label"], ["year", "Year"], ["track", "Track Number"], ["bpm", "BPM"], ["key", "Key"],
+];
+const FIELD_NAME = Object.fromEntries(FIELDS);
+const EXAMPLE: Record<string, string> = { artist: "Genex", title: "Figura", remixer: "", album: "Figura EP", albumArtist: "Genex", genre: "Techno", label: "Ritmo", year: "2026", track: "01", bpm: "144", key: "6A" };
+
+/** A naming pattern as chips: each field a chip you can remove, the text between them as typed. Click the field to edit it as text. */
+function PatternField({ value, onChange, label, ext }: { value: string; onChange: (v: string) => void; label: string; ext?: string }) {
+  const [editing, setEditing] = useState(false);
+  const parts = value.split(/(\{[a-zA-Z]+\})/).filter(Boolean);
+  const removeAt = (i: number) => onChange(parts.filter((_, j) => j !== i).join("").replace(/^\s*[-–/_.]\s*|\s*[-–/_.]\s*$/g, "").replace(/(\s*-\s*){2,}/g, " - "));
+  const add = (k: string) => onChange(value + (value === "" || /[\s/]$/.test(value) ? "" : " - ") + `{${k}}`);
+  const example = value.replace(/\{([a-zA-Z]+)\}/g, (_, k) => EXAMPLE[k] ?? "") + (ext ?? "");
+  return (
+    <span className="pattern">
+      <span className="pattern__row">
+        {editing ? (
+          <TextField className="pref-field" autoFocus value={value} onChange={(e) => onChange(e.target.value)} onBlur={() => setEditing(false)} onKeyDown={(e) => e.key === "Enter" && setEditing(false)} aria-label={label} />
+        ) : (
+          <span className="pattern__field text-field" role="button" tabIndex={0} aria-label={`${label}: ${value}. Click to edit as text.`} onClick={() => setEditing(true)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setEditing(true)}>
+            {parts.map((p, i) => {
+              const m = /^\{([a-zA-Z]+)\}$/.exec(p);
+              return m ? (
+                <span key={i} className="pattern__chip">
+                  {FIELD_NAME[m[1]] ?? m[1]}
+                  <button type="button" className="pattern__remove" aria-label={`Remove ${FIELD_NAME[m[1]] ?? m[1]}`} onClick={(e) => { e.stopPropagation(); removeAt(i); }}>
+                    <Icon name="close" small />
+                  </button>
+                </span>
+              ) : (
+                <span key={i} className="pattern__text">{p}</span>
+              );
+            })}
+          </span>
+        )}
+        <Popup<string> className="pattern__add" label="Add a field" value="" options={[{ value: "", label: "Add Field", disabled: true }, ...FIELDS.map(([v, l]) => ({ value: v, label: l }))]} onChange={(v) => v && add(v)} />
+      </span>
+      <span className="pattern__example">For example: {example}</span>
+    </span>
   );
 }
 
@@ -166,7 +209,7 @@ function SoundcloudProfile({ value, onChange }: { value: string; onChange: (v: s
     ).finally(() => setBusy(false));
   };
   return (
-    <PrefGroup title="SoundCloud" footer="Reads your public sets and tracks from soundcloud.com, no account or app needed. With Claude set up under AI, it also searches for sets the pages leave out.">
+    <PrefGroup title="SoundCloud" footer="Reads your public sets and tracks from soundcloud.com, no account or app needed. With an online AI set up under AI (Claude, ChatGPT, Gemini, Mistral or OpenRouter), it also searches the web for sets the pages leave out.">
       <PrefRow title="Profile">
         <TextField className="pref-field" value={value} placeholder="soundcloud.com/yourname" onChange={(e) => onChange(e.target.value.trim())} aria-label="SoundCloud profile link" />
       </PrefRow>
@@ -297,8 +340,8 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                   </PrefRow>
                 )}
                 {s.destination && s.layout === "custom" && (
-                  <PrefRow title="Folder pattern" description="For example {genre}/{artist}.">
-                    <TextField className="pref-field" value={s.folderPattern} onChange={(e) => set("folderPattern", e.target.value)} aria-label="Folder pattern" />
+                  <PrefRow title="Folder pattern">
+                    <PatternField value={s.folderPattern} onChange={(v) => set("folderPattern", v)} label="Folder pattern" />
                   </PrefRow>
                 )}
                 <PrefRow title="Playlists from folders" description="One playlist per top-level folder, to browse on the player.">
@@ -316,8 +359,8 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                   <Switch label="Rename files after their tags" checked={s.rename} onChange={(v) => set("rename", v)} />
                 </PrefRow>
                 {s.rename && (
-                  <PrefRow title="File name" description="Fields: {artist} {title} {remixer} {album} {albumArtist} {genre} {label} {year} {track} {bpm} {key}">
-                    <TextField className="pref-field" value={s.filePattern} onChange={(e) => set("filePattern", e.target.value)} aria-label="File name pattern" />
+                  <PrefRow title="File name">
+                    <PatternField value={s.filePattern} onChange={(v) => set("filePattern", v)} label="File name pattern" ext=".mp3" />
                   </PrefRow>
                 )}
               </PrefGroup>
@@ -452,7 +495,7 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
 
           {pane === "services" && (
             <>
-              <PrefGroup title="Matching" footer="Deezer and Apple Music are searched without an account. Deezer playlists import without one too. TIDAL and Qobuz aren’t supported yet.">
+              <PrefGroup title="Matching" footer="Deezer and Apple Music are searched without an account. Spotify is searched too once you sign in. Deezer playlists import without an account.">
                 <PrefRow title="Fill in matches" description="A match this sure is filled in for you to review.">
                   <Popup
                     label="Fill in matches"

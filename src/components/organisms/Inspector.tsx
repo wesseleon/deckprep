@@ -148,26 +148,23 @@ function SoundcloudLink({ t, busy, onLookUp }: { t: TrackItem; busy: boolean; on
   const [url, setUrl] = useState(() => t.candidates.find((c) => c.source === "soundcloud")?.url ?? "");
   const ok = /soundcloud\.com\/./i.test(url);
   return (
-    <FieldGroup
-      title="SoundCloud"
-      actions={
-        <Button variant="plain" disabled={!ok || busy} onClick={() => onLookUp(url)} title="Takes the track’s cover, title, artist, genre and year from its SoundCloud page">
-          Look Up
-        </Button>
-      }
-    >
-      <FormRows>
-        <FormRow label="Track Link">
-          <TextField
-            className="form-row__input"
-            placeholder="soundcloud.com/artist/track"
+    <FieldGroup title="Not Found?">
+      <div className="find-link">
+        <span className="find-link__field text-field">
+          <Icon name="link" small />
+          <input
+            placeholder="Paste a SoundCloud link"
             value={url}
             onChange={(e) => setUrl(e.target.value.trim())}
             onKeyDown={(e) => e.key === "Enter" && ok && !busy && onLookUp(url)}
-            aria-label="SoundCloud track link"
+            aria-label="Find this track by its SoundCloud link"
           />
-        </FormRow>
-      </FormRows>
+        </span>
+        <Button variant="primary" disabled={!ok || busy} onClick={() => onLookUp(url)} title="Takes the track’s cover, title, artist, genre and year from its SoundCloud page">
+          {busy ? "Finding…" : "Find"}
+        </Button>
+      </div>
+      <p className="find-link__hint">Paste the song’s SoundCloud page and Deckprep takes its cover and details from there.</p>
     </FieldGroup>
   );
 }
@@ -337,8 +334,6 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
       </FieldGroup>
       )}
 
-      <SoundcloudLink key={t.id} t={t} busy={busy} onLookUp={(url) => onSoundcloud(t.id, url)} />
-
       {on("matches") && t.candidates.length > 0 && (
         <FieldGroup title="Matches">
           <FormRows>
@@ -348,6 +343,8 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           </FormRows>
         </FieldGroup>
       )}
+
+      <SoundcloudLink key={t.id} t={t} busy={busy} onLookUp={(url) => onSoundcloud(t.id, url)} />
 
       {on("analysis") && a && (
         <FieldGroup title="Analysis">

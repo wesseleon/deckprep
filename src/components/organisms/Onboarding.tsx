@@ -194,11 +194,13 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
               <Row mark={<BrandMark brand="spotify" />} title="Spotify" detail={spotify ? "Playlists of any length." : "Public playlists up to 100 tracks work now. Add your own app for longer ones."}>
                 {spotify ? <Ready>Connected</Ready> : <Button onClick={() => api.openSettings("services")}>Add App…</Button>}
               </Row>
-              <Row mark={<BrandMark brand="soundcloud" />} title="SoundCloud" detail={soundcloud ? "Playlists and sets, private ones too." : "Public sets and tracks work now. Add your profile for its covers and playlists. An app, for private sets, needs SoundCloud Artist Pro."}>
-                {soundcloud || s?.soundcloudProfile ? <Ready>{soundcloud ? "Connected" : "Ready"}</Ready> : <Button onClick={() => api.openSettings("services")}>Add Profile…</Button>}
+              <Row mark={<BrandMark brand="soundcloud" />} title="SoundCloud" detail={soundcloud ? "Playlists and sets, private ones too." : "Public sets and tracks work now. Your own app, for private sets, needs SoundCloud Artist Pro."}>
+                {soundcloud ? <Ready>Connected</Ready> : <Ready />}
+              </Row>
+              <Row mark={<BrandMark brand="soundcloud" />} title="Your SoundCloud profile" detail="Optional. Your sets become playlists, and matching files take their covers.">
+                <TextField className="onboard__field" value={s?.soundcloudProfile ?? ""} placeholder="soundcloud.com/yourname" aria-label="Your SoundCloud profile" onChange={(e) => save({ soundcloudProfile: e.target.value.trim() })} />
               </Row>
             </div>
-            <p className="onboard__note">TIDAL, Qobuz and Apple Music playlists aren’t supported yet.</p>
           </>
         )}
 

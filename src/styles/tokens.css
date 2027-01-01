@@ -140,9 +140,43 @@
   /* Rows of the health list: list rows, not settings cards, so Windows gets its list height. */
   --stats-row-min: 38px;
   --col-lufs: 56px;
-  /* Sets, gigs and the mix tutor: one centred column, as Stats. Colour is the accent alone;
-     green and orange only say whether a gig's sets fill its slot. */
-  --planner-page-max: 820px;
+  /* Sets, gigs and the mix tutor: one centred column, as Stats. Each kind of chapter has a
+     colour, used for its band on the night's timeline and its list; green and orange say
+     whether a chapter or a gig's sets fill their time. */
+  --planner-page-max: 860px;
+  --statusbar-progress: 120px;
+  /* Checkboxes drawn per system: macOS's small rounded square, Windows' larger one, GNOME's. */
+  --checkbox-size: 14px;
+  --checkbox-radius: 4px;
+  --checkbox-border: var(--border-control, rgba(127, 127, 127, 0.45));
+  --checkbox-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --deck-a: var(--accent, var(--accent-fallback));
+  --deck-b: var(--orange);
+  --deck-badge: 16px;
+  --deck-badge-large: 22px;
+  --mix-ghost: 18%;
+  --chip-height: 22px;
+  --chapter-warm-up: #30b0c7;
+  --chapter-opening: #0a84ff;
+  --chapter-build: #5e5ce6;
+  --chapter-peak: #ff375f;
+  --chapter-after-peak: #ff9f0a;
+  --chapter-closing: #bf5af2;
+  --chapter-sunrise: #ffcc00;
+  --chapter-b2b: #8e8e93;
+  --night-height: 168px;
+  --night-head: 46px;
+  --night-foot: 18px;
+  --night-band-tint: 10%;
+  --night-band-on: 20%;
+  --night-area: 16%;
+  --night-fill-height: 3px;
+  --night-tick: 10px;
+  --energy-meter-cell: 4px;
+  --energy-meter-height: 12px;
+  --chapter-swatch: 8px;
+  --run-height: 52px;
+  --run-block-min: 2px;
   --planner-title-size: var(--text-xl);
   --planner-strip-height: 44px;
   --planner-segment-gap: var(--space-1);
@@ -150,6 +184,7 @@
   --planner-segment-on: color-mix(in srgb, var(--accent, var(--accent-fallback)) 16%, transparent);
   --planner-segment-on-text: var(--accent, var(--accent-fallback));
   --planner-chart-height: 72px;
+  --planner-num-wide: 56px;
   --planner-chart-plan: var(--text-tertiary);
   --planner-chart-line: var(--accent, var(--accent-fallback));
   --planner-chart-width: 2px;
@@ -164,10 +199,10 @@
   --planner-fit-warn: var(--orange);
   --planner-field: 200px;
   --planner-about-min: 180px;
-  --mix-lanes-height: 64px;
-  --mix-lane-name: 16px;
-  --mix-a: color-mix(in srgb, var(--accent, var(--accent-fallback)) 45%, transparent);
-  --mix-b: color-mix(in srgb, var(--accent, var(--accent-fallback)) 25%, transparent);
+  --mix-lanes-height: 98px;
+  --mix-lane-name: 22px;
+  --mix-a: color-mix(in srgb, var(--deck-a) 45%, transparent);
+  --mix-b: color-mix(in srgb, var(--deck-b) 45%, transparent);
   --mix-bass: var(--accent, var(--accent-fallback));
   --mix-lanes-bg: var(--bg-subtle);
   --mix-phrase: var(--separator);
@@ -445,6 +480,8 @@
 
 /* ---------- Windows: Fluent / WinUI 3, Segoe UI Variable, Mica ---------- */
 [data-platform="windows"] {
+  --checkbox-size: 20px;
+  --checkbox-radius: 4px;
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --text-sm: 12px;
   --text-md: 14px;
@@ -496,6 +533,8 @@
 
 /* ---------- Linux: GNOME / libadwaita ---------- */
 [data-platform="linux"] {
+  --checkbox-size: 16px;
+  --checkbox-radius: 4px;
   --font-ui: "Adwaita Sans", Cantarell, "Inter", "Noto Sans", "Ubuntu", system-ui, sans-serif;
   --text-sm: 12px;
   --text-md: 14px;

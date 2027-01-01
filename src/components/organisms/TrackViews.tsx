@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { naturalCompare } from "../../text";
 // The icon view (covers), as in Finder, and the player and path bars.
 // The list view is TrackTable.
@@ -218,7 +219,7 @@ export function PlayerBar({ queue, onShow }: { queue: TrackItem[]; onShow?: (t: 
 }
 
 /** Finder's path bar: where the selected track lives, from the stick down. Double-click a folder to show it. */
-export function PathBar({ root, path, onFolder, onCopy }: { root: string; path: string; onFolder: (folder: string) => void; onCopy?: () => void }) {
+export function PathBar({ root, path, onFolder, onCopy, status }: { root: string; path: string; onFolder: (folder: string) => void; onCopy?: () => void; status?: ReactNode }) {
   const parts = path.split("/").filter(Boolean);
   const file = parts.length && /\.[a-z0-9]{2,5}$/i.test(parts[parts.length - 1]) ? parts.pop() : undefined;
   return (
@@ -245,6 +246,7 @@ export function PathBar({ root, path, onFolder, onCopy }: { root: string; path: 
           </button>
         </span>
       )}
+      {status && <span className="pathbar__status" role="status">{status}</span>}
     </nav>
   );
 }

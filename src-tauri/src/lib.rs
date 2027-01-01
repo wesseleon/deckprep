@@ -1044,6 +1044,11 @@ async fn lookup_tracks(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     let threshold = state.settings.lock().unwrap().auto_apply_score;
     let work: Vec<TrackItem> = state.library.lock().unwrap().tracks.iter().filter(|t| ids.contains(&t.id)).cloned().collect();
     let client = metadata::client();
+    // Signed in to Spotify, or an app of your own: Spotify is searched too.
+    let spotify = {
+        let creds = credentials_for(&app, "https://open.spotify.com/").await.unwrap_or_default();
+        metadata::spotify_search_token(&client, &creds).await
+    };
     let cache = settings::cache_dir();
     let total = work.len();
     // Deezer allows 50 requests per 5 s; three tracks at a time stays under it.
@@ -1051,10 +1056,10 @@ async fn lookup_tracks(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut handles = vec![];
     for t in work {
-        let (app, client, cache, sem, done) = (app.clone(), client.clone(), cache.clone(), sem.clone(), done.clone());
+        let (app, client, cache, sem, done, spotify) = (app.clone(), client.clone(), cache.clone(), sem.clone(), done.clone(), spotify.clone());
         handles.push(tauri::async_runtime::spawn(async move {
             let _permit = sem.acquire().await;
-            let found = metadata::lookup(&client, &t).await;
+            let found = metadata::lookup_with(&client, &t, spotify.as_deref()).await;
             let best = found.as_ref().ok().and_then(|c| c.first().cloned()).filter(|c| c.score >= threshold);
             let art = match best.as_ref().and_then(|c| c.artwork_url.clone().map(|u| (u, c.source.clone()))) {
                 Some((url, source)) => artwork::fetch(&client, &cache, &url, &source).await.ok(),
@@ -1284,8 +1289,8 @@ async fn soundcloud_profile_lookup(app: AppHandle) -> Result<SoundcloudSummary, 
                 for s in found.iter().filter(|s| s.starts_with(&prefix)) {
                     soundcloud::add_set(&mut profile.sets, s);
                 }
-                if p.kind != "claude" && !p.kind.is_empty() && profile.set_count as usize > known {
-                    note = "Only Claude can look up sets the pages don’t list. Paste other set links in Import.".into();
+                if !deckprep_core::ai::can_search_web(&p) && profile.set_count as usize > known {
+                    note = "Models on this computer can’t search the web for sets the pages don’t list. Paste other set links in Import, or pick an online AI in Settings → AI.".into();
                 }
             }
             Err(e) => note = e,

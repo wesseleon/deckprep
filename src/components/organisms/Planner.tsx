@@ -23,6 +23,39 @@ export const CHAPTERS: { kind: ChapterKind; name: string; energy: [number, numbe
   { kind: "backToBack", name: "Back to Back", energy: [5.5, 7], about: "Trading tracks with another DJ: the middle ground." },
 ];
 const chapterOf = (k: ChapterKind) => CHAPTERS.find((c) => c.kind === k)!;
+const CHAPTER_COLOR: Record<ChapterKind, string> = {
+  warmUp: "var(--chapter-warm-up)",
+  opening: "var(--chapter-opening)",
+  build: "var(--chapter-build)",
+  peak: "var(--chapter-peak)",
+  afterPeak: "var(--chapter-after-peak)",
+  closing: "var(--chapter-closing)",
+  sunrise: "var(--chapter-sunrise)",
+  backToBack: "var(--chapter-b2b)",
+};
+/** A chapter's colour, as a CSS variable for its band, list and meters. */
+export const bandStyle = (k: ChapterKind) => ({ "--band": CHAPTER_COLOR[k] }) as CSSProperties;
+
+/** Minutes a chapter's tracks are off its length by at most, and still count as filling it. */
+const FIT_SLACK = 3;
+function fitOf(playsMin: number, minutes: number, tracks: number) {
+  if (!tracks) return { tone: "empty", text: "Empty" };
+  const off = playsMin - minutes;
+  if (Math.abs(off) <= FIT_SLACK) return { tone: "good", text: "Fills it" };
+  return off < 0 ? { tone: "short", text: `${hm(-off)} short` } : { tone: "over", text: `${hm(off)} over` };
+}
+
+/** Energy 1–10 as ten cells, lit up to the track's energy. */
+function EnergyMeter({ value }: { value: number }) {
+  if (!value) return <span className="energy-meter energy-meter--none" aria-label="No energy yet" />;
+  return (
+    <span className="energy-meter" role="img" aria-label={`Energy ${value} of 10`} title={`Energy ${value} of 10`}>
+      {Array.from({ length: 10 }, (_, i) => (
+        <span key={i} className={i < value ? "energy-meter__cell energy-meter__cell--on" : "energy-meter__cell"} />
+      ))}
+    </span>
+  );
+}
 
 const LENGTHS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240];
 /** A night is at most 8 hours. */
@@ -214,8 +247,25 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
       steps += `${drawing ? "V" : `M${x0.toFixed(1)} `}${y(e).toFixed(1)}H${x1.toFixed(1)}`;
       drawing = true;
     });
-    return { W, H, plan: plan.join(" "), steps, bounds: bounds.slice(0, -1) };
+    // The same line closed down to the floor, for a soft area under it.
+    const first = steps.match(/^M([\d.]+)/)?.[1];
+    const lastX = steps.match(/H([\d.]+)$/)?.[1];
+    const area = first && lastX && !steps.slice(1).includes("M") ? `${steps}V${H}H${first}Z` : "";
+    return { W, H, plan: plan.join(" "), steps, area, bounds: bounds.slice(0, -1) };
   }, [set.chapters, ids.join("|"), time.total, night]);
+
+  // Each chapter's share of the set as it plays, for its fill and its list.
+  const plays = (() => {
+    let k = 0;
+    return set.chapters.map((c) => {
+      const first = k;
+      k += c.trackIds.length;
+      const from = time.starts[first] ?? 0;
+      const to = c.trackIds.length ? (time.starts[k] ?? time.total) : from;
+      return { from, to, min: (to - from) / 60 };
+    });
+  })();
+  const hours = Array.from({ length: Math.floor(night / 60) + 1 }, (_, h) => h * 60).filter((m) => m < night || m === 0);
 
   let n = 0;
   const empty = ids.length === 0;
@@ -253,37 +303,53 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
           </div>
         </header>
 
-        <section className="planner__card" aria-label="Chapters">
-          <div className="planner__strip" role="tablist" aria-label="Chapters">
-            {set.chapters.map((c, i) => (
-              <button
-                key={i}
-                type="button"
-                role="tab"
-                aria-selected={i === chapterIdx}
-                className={i === chapterIdx ? "planner__segment planner__segment--on" : "planner__segment"}
-                style={{ flexGrow: c.minutes } as CSSProperties}
-                onClick={() => setChapterIdx(i)}
-              >
-                <span className="planner__segment-name">{chapterOf(c.kind).name}</span>
-                <span className="planner__segment-length">{hm(c.minutes)}</span>
-              </button>
-            ))}
-            <Button variant="plain" icon="plus" onClick={addChapter} disabled={night >= MAX_NIGHT} aria-label="Add Chapter" title={night >= MAX_NIGHT ? "A night is at most 8 hours." : "Add Chapter"} />
+        <section className="planner__card night-card" aria-label="Chapters">
+          <div className="night">
+            <div className="night__bands" role="tablist" aria-label="Chapters">
+              {set.chapters.map((c, i) => {
+                const fill = Math.min(1, plays[i].min / Math.max(1, c.minutes));
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    role="tab"
+                    aria-selected={i === chapterIdx}
+                    className={i === chapterIdx ? "night__band night__band--on" : "night__band"}
+                    style={{ ...bandStyle(c.kind), flexGrow: c.minutes }}
+                    onClick={() => setChapterIdx(i)}
+                  >
+                    <span className="night__name">{chapterOf(c.kind).name}</span>
+                    <span className="night__length">{c.trackIds.length ? `${hm(plays[i].min)} of ${hm(c.minutes)}` : hm(c.minutes)}</span>
+                    <span className="night__fill" aria-hidden>
+                      <span style={{ inlineSize: `${fill * 100}%` }} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <svg className="night__chart" viewBox={`0 0 ${chart.W} ${chart.H}`} preserveAspectRatio="none" role="img" aria-label="Energy across the set: planned, and the tracks as they are">
+              <path className="night__plan" d={chart.plan} vectorEffect="non-scaling-stroke" />
+              {chart.area && <path className="night__area" d={chart.area} />}
+              <path className="night__line" d={chart.steps} vectorEffect="non-scaling-stroke" />
+            </svg>
+            <div className="night__ticks" aria-hidden>
+              {hours.map((m) => (
+                <span key={m} className={m / Math.max(1, night) > 0.92 ? "tick--end" : undefined} style={{ insetInlineStart: `${(m / Math.max(1, night)) * 100}%` }}>
+                  {start ? clockAt(start, m * 60) : m ? `${m / 60} h` : "0"}
+                </span>
+              ))}
+            </div>
           </div>
-          <svg className="planner__chart" viewBox={`0 0 ${chart.W} ${chart.H}`} preserveAspectRatio="none" role="img" aria-label="Energy across the set: planned, and the tracks as they are">
-            {chart.bounds.map((x) => (
-              <line key={x} className="planner__chart-bound" x1={x} x2={x} y1={0} y2={chart.H} vectorEffect="non-scaling-stroke" />
-            ))}
-            <path className="planner__chart-plan" d={chart.plan} vectorEffect="non-scaling-stroke" />
-            <path className="planner__chart-line" d={chart.steps} vectorEffect="non-scaling-stroke" />
-          </svg>
-          <div className="planner__legend" aria-hidden>
-            <span className="planner__legend-plan">Planned energy</span>
-            <span className="planner__legend-line">Tracks</span>
+          <div className="night__legend" aria-hidden>
+            <span className="night__legend-plan">Planned energy</span>
+            <span className="night__legend-line">Tracks</span>
+            <Button variant="plain" icon="plus" onClick={addChapter} disabled={night >= MAX_NIGHT} title={night >= MAX_NIGHT ? "A night is at most 8 hours." : "Add a chapter"}>
+              Add Chapter
+            </Button>
           </div>
           {ch && (
-            <div className="planner__chapter">
+            <div className="planner__chapter" style={bandStyle(ch.kind)}>
+              <span className="chapter-swatch" aria-hidden />
               <Popup
                 className="popup--leading"
                 label="Kind of chapter"
@@ -324,23 +390,26 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
           set.chapters.map((c, ci) => {
             const first = n;
             n += c.trackIds.length;
-            const from = time.starts[first] ?? 0;
-            const to = c.trackIds.length ? (time.starts[n] ?? time.total) : from;
+            const { from, to } = plays[ci];
+            const fit = fitOf(plays[ci].min, c.minutes, c.trackIds.length);
             return (
-              <section key={ci} className="planner__card planner__card--list" aria-label={chapterOf(c.kind).name}>
+              <section key={ci} className="planner__card planner__card--list" aria-label={chapterOf(c.kind).name} style={bandStyle(c.kind)}>
                 <header className="planner__group">
+                  <span className="chapter-swatch" aria-hidden />
                   <h2>{chapterOf(c.kind).name}</h2>
-                  <span>
-                    {c.trackIds.length ? `${start ? `${clockAt(start, from)}–${clockAt(start, to)} · ` : ""}${hm((to - from) / 60)} of ${hm(c.minutes)}` : `Empty · ${hm(c.minutes)}`}
+                  <span className="planner__group-time">
+                    {c.trackIds.length ? `${start ? `${clockAt(start, from)}–${clockAt(start, to)} · ` : ""}${hm((to - from) / 60)} of ${hm(c.minutes)}` : hm(c.minutes)}
                   </span>
+                  <span className={`fit-chip fit-chip--${fit.tone}`}>{fit.text}</span>
                 </header>
+                {c.trackIds.length === 0 && <p className="planner__chapter-empty">No tracks yet. Fill Gaps picks some from this library for this chapter.</p>}
                 {c.trackIds.length > 0 && (
                   <div className="planner__track planner__track--head" aria-hidden>
                     <span />
                     <span>Title</span>
                     <span className="planner__num">BPM</span>
                     <span className="planner__key">Key</span>
-                    <span className="planner__num">Energy</span>
+                    <span className="planner__energy">Energy</span>
                     <span className="planner__num">{start ? "Starts" : "At"}</span>
                   </div>
                 )}
@@ -373,7 +442,7 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
                           </span>
                           <span className="planner__num">{Math.round(t.proposed.bpm ?? t.analysis?.bpm ?? 0) || ""}</span>
                           <span className="planner__key">{t.proposed.key && <span className="key-chip" style={keyChipStyle(t.proposed.key)}>{keyLabel(t.proposed.key, notation)}</span>}</span>
-                          <span className="planner__num" title="Energy">{energyOf(t) || ""}</span>
+                          <span className="planner__energy"><EnergyMeter value={energyOf(t)} /></span>
                           <span className="planner__num planner__time">{start ? clockAt(start, time.starts[i]) : formatDuration(time.starts[i])}</span>
                         </button>
                         {next && nt && (
@@ -384,9 +453,11 @@ export function SetView({ set, library, notation, start, selected, onSelect, onC
                               </span>
                               <Icon name="mix" small />
                               {h ? (
-                                <span>
-                                  {STYLE_NAME[h.transition.style]} · B in at {formatDuration(h.transition.aStart)} · {Math.abs(h.transition.pitch) < 0.05 ? "same tempo" : `${h.transition.pitch > 0 ? "+" : "−"}${Math.abs(h.transition.pitch).toFixed(1)}%`}
-                                  {h.transition.keyMatch === 0 && " · keys clash"}
+                                <span className="planner__handover-text">
+                                  <span className="mix-pill">{STYLE_NAME[h.transition.style]}</span>
+                                  <span>Next in at {formatDuration(h.transition.aStart)}</span>
+                                  <span>{Math.abs(h.transition.pitch) < 0.05 ? "Same tempo" : `Tempo ${h.transition.pitch > 0 ? "+" : "−"}${Math.abs(h.transition.pitch).toFixed(1)}%`}</span>
+                                  {h.transition.keyMatch === 0 ? <span className="planner__clash">Keys clash</span> : <span className="planner__match">Keys mix</span>}
                                 </span>
                               ) : (
                                 <span>{hand ? "No mix points: analyze both tracks" : "Working out the mix…"}</span>
@@ -452,6 +523,17 @@ export function GigView({ gig, planner, library, onChange, onOpenSet, onNewSet, 
           ? { tone: "warn", text: `The sets play ${hm(minutes)}: ${hm(off)} longer than the ${hm(gig.slotMinutes)} slot.` }
           : { tone: "warn", text: `The sets play ${hm(minutes)}: ${hm(-off)} short of the ${hm(gig.slotMinutes)} slot.` };
   const slots = [...new Set([30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, gig.slotMinutes])].sort((a, b) => a - b);
+  // The run of the night: the slot, and each set laid into it in order.
+  const scale = Math.max(gig.slotMinutes, minutes, 1);
+  let run = 0;
+  const blocks = sets.map((s, i) => {
+    const len = (lengths[s.id] ?? 0) / 60;
+    const b = { id: s.id, name: s.name, from: run, len, style: bandStyle(s.chapters[0]?.kind ?? (["warmUp", "build", "peak"] as ChapterKind[])[i % 3]) };
+    run += len;
+    return b;
+  });
+  const step = scale > 240 ? 60 : 30;
+  const ticks = Array.from({ length: Math.floor(scale / step) + 1 }, (_, i) => i * step);
   let at = 0;
   return (
     <div className="planner">
@@ -472,10 +554,36 @@ export function GigView({ gig, planner, library, onChange, onOpenSet, onNewSet, 
           </div>
         </header>
 
-        <div className={`planner__fit planner__fit--${fit.tone}`} role="status">
-          <Icon name={fit.tone === "good" ? "check" : fit.tone === "warn" ? "alert" : "info"} />
-          <span>{fit.text}</span>
-        </div>
+        <section className="planner__card run" aria-label="The slot">
+          <div className="run__bar">
+            <span className="run__slot" style={{ inlineSize: `${(gig.slotMinutes / scale) * 100}%` }} />
+            {blocks.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                className="run__block"
+                style={{ ...b.style, insetInlineStart: `${(b.from / scale) * 100}%`, inlineSize: `${(b.len / scale) * 100}%` }}
+                onClick={() => onOpenSet(b.id)}
+                title={`Open ${b.name}`}
+              >
+                <span className="run__name">{b.name}</span>
+                <span className="run__len">{hm(b.len)}</span>
+              </button>
+            ))}
+            {off > SLOT_SLACK && <span className="run__over" style={{ insetInlineStart: `${(gig.slotMinutes / scale) * 100}%`, inlineSize: `${(off / scale) * 100}%` }} />}
+          </div>
+          <div className="run__ticks" aria-hidden>
+            {ticks.map((m) => (
+              <span key={m} className={m / scale > 0.92 ? "tick--end" : undefined} style={{ insetInlineStart: `${(m / scale) * 100}%` }}>
+                {gig.start ? clockAt(gig.start, m * 60) : m ? `${m / 60} h` : "0"}
+              </span>
+            ))}
+          </div>
+          <div className={`planner__fit planner__fit--${fit.tone}`} role="status">
+            <Icon name={fit.tone === "good" ? "check" : fit.tone === "warn" ? "alert" : "info"} />
+            <span>{fit.text}</span>
+          </div>
+        </section>
 
         <PrefGroup title="Details">
           <PrefRow title="Venue">

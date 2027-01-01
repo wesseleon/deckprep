@@ -127,8 +127,50 @@
   opacity: var(--opacity-disabled);
 }
 .toggle__box {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
   margin: var(--space-1) 0 0;
-  accent-color: var(--accent, var(--accent-fallback));
+  border: var(--border-width) solid var(--checkbox-border);
+  border-radius: var(--checkbox-radius);
+  background: var(--bg-control);
+  box-shadow: var(--shadow-control);
+  transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease);
+}
+.toggle__box::after {
+  content: "";
+  width: 80%;
+  height: 80%;
+  background: var(--on-accent);
+  mask: var(--checkbox-check) center / contain no-repeat;
+  transform: scale(0);
+  transition: transform var(--duration-fast) var(--ease);
+}
+.toggle__box:checked {
+  background: var(--accent, var(--accent-fallback));
+  border-color: transparent;
+}
+.toggle__box:checked::after {
+  transform: scale(1);
+}
+.toggle__box:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 var(--focus-width) color-mix(in srgb, var(--accent, var(--accent-fallback)) 50%, transparent);
+}
+.toggle__box:disabled {
+  opacity: var(--opacity-disabled);
+}
+.toggle {
+  cursor: default;
+}
+.toggle:has(.toggle__box) {
+  align-items: center;
+}
+.toggle:has(.toggle__box) .toggle__box {
+  margin: 0;
 }
 .toggle__switch {
   appearance: none;

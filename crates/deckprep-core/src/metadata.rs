@@ -182,22 +182,66 @@ fn query_of(t: &TrackItem) -> (String, String) {
     (artist, title)
 }
 
+/// Spotify's track search; needs a token (signed in, or an app's client credentials).
+pub async fn spotify_search(c: &reqwest::Client, token: &str, artist: &str, title: &str) -> Result<Vec<Candidate>, String> {
+    let q = if artist.is_empty() { title.to_string() } else { format!("artist:{artist} track:{title}") };
+    let mut url = url::Url::parse("https://api.spotify.com/v1/search").unwrap();
+    url.query_pairs_mut().append_pair("q", &q).append_pair("type", "track").append_pair("limit", "6");
+    let r = c.get(url.as_str()).bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("Spotify: {}", r.status()));
+    }
+    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+    Ok(v["tracks"]["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|t| {
+            let r = spotify_track(t, None);
+            Candidate { source: r.source, tags: r.tags, duration: r.duration, artwork_url: r.artwork_url, score: 0.0, url: r.url }
+        })
+        .collect())
+}
+
+/// A Spotify token for searching: the signed-in one, else one from the app's client ID and secret.
+pub async fn spotify_search_token(c: &reqwest::Client, creds: &Credentials) -> Option<String> {
+    if !creds.spotify_access_token.is_empty() {
+        return Some(creds.spotify_access_token.clone());
+    }
+    if creds.spotify_client_id.is_empty() || creds.spotify_client_secret.is_empty() {
+        return None;
+    }
+    spotify_token(c, creds).await.ok()
+}
+
 /// Searches Deezer and iTunes for a track and returns the candidates, best
 /// first. The best Deezer hit gets its details filled in.
 pub async fn lookup(c: &reqwest::Client, t: &TrackItem) -> Result<Vec<Candidate>, String> {
+    lookup_with(c, t, None).await
+}
+
+/// As `lookup`, with Spotify searched too when there's a token.
+pub async fn lookup_with(c: &reqwest::Client, t: &TrackItem, spotify: Option<&str>) -> Result<Vec<Candidate>, String> {
     let (artist, title) = query_of(t);
     if title.is_empty() {
         return Ok(vec![]);
     }
     let local = Tags { artist: artist.clone(), title: title.clone(), ..Default::default() };
     let duration = (t.info.duration > 0.0).then_some(t.info.duration);
-    let (dz, it) = tokio::join!(deezer_search(c, &artist, &title), itunes_search(c, &artist, &title));
+    let sp_search = async {
+        match spotify {
+            Some(tok) => spotify_search(c, tok, &artist, &title).await.unwrap_or_default(),
+            None => vec![],
+        }
+    };
+    let (dz, it, sp) = tokio::join!(deezer_search(c, &artist, &title), itunes_search(c, &artist, &title), sp_search);
     let mut dz = dz.unwrap_or_default();
     // The name order in the file may be the other way round.
     if dz.is_empty() && !artist.is_empty() {
         dz = deezer_search(c, &title, &artist).await.unwrap_or_default();
     }
-    let mut all: Vec<(Option<u64>, Candidate)> = dz.into_iter().map(|(i, c)| (Some(i), c)).chain(it.unwrap_or_default().into_iter().map(|c| (None, c))).collect();
+    let mut all: Vec<(Option<u64>, Candidate)> = dz.into_iter().map(|(i, c)| (Some(i), c)).chain(it.unwrap_or_default().into_iter().map(|c| (None, c))).chain(sp.into_iter().map(|c| (None, c))).collect();
     for (_, cand) in &mut all {
         cand.score = (matching::score(&local, duration, &cand.tags, cand.duration) - compilation_penalty(&cand.tags.album, &cand.tags.album_artist)).clamp(0.0, 1.0);
     }
@@ -211,7 +255,7 @@ pub async fn lookup(c: &reqwest::Client, t: &TrackItem) -> Result<Vec<Candidate>
     let it_genre = all.iter().find(|(_, c)| c.source == "itunes" && c.score > 0.8).map(|(_, c)| c.tags.genre.clone());
     let mut out: Vec<Candidate> = all.into_iter().map(|(_, c)| c).collect();
     if let Some(g) = it_genre.filter(|g| !g.is_empty()) {
-        for cand in out.iter_mut().filter(|c| c.source == "deezer" && c.score > 0.8) {
+        for cand in out.iter_mut().filter(|c| (c.source == "deezer" || c.source == "spotify") && c.score > 0.8) {
             cand.tags.genre = g.clone();
         }
     }

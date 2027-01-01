@@ -183,8 +183,13 @@ struct TourView: View {
                 }
                 Section {
                     ForEach(shownServices(soundcloudSignIn: m.soundcloudSignIn).filter(\.available), id: \.id) { ServiceRow(service: $0, m: m, connecting: connecting) }
-                } footer: {
-                    hint("TIDAL, Qobuz and Apple Music playlists aren’t supported yet.")
+                }
+                .disabled(!((m.s["online"] as? Bool) ?? false))
+                Section {
+                    TextField(text: m.str("soundcloudProfile"), prompt: Text("soundcloud.com/yourname")) {
+                        Text("Your SoundCloud profile")
+                        hint("Optional. Your sets become playlists, and matching files take their covers.")
+                    }
                 }
                 .disabled(!((m.s["online"] as? Bool) ?? false))
             }

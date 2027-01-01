@@ -153,10 +153,14 @@ private struct PatternField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                TextField(title, text: m.str(key))
+                PatternTokens(pattern: m.str(key), names: Dictionary(uniqueKeysWithValues: Self.fields), label: title)
+                    .frame(minWidth: 220, maxWidth: 320)
                 Menu {
                     ForEach(Self.fields, id: \.0) { f in
-                        Button(f.1) { m.str(key).wrappedValue += "{\(f.0)}" }
+                        Button(f.1) {
+                            let v = m.str(key).wrappedValue
+                            m.str(key).wrappedValue = v + (v.isEmpty || v.hasSuffix(" ") || v.hasSuffix("/") ? "" : " - ") + "{\(f.0)}"
+                        }
                     }
                 } label: { Image(systemName: "plus") }
                 .menuStyle(.button)
@@ -171,6 +175,84 @@ private struct PatternField: View {
         var out = (m.s[key] as? String) ?? ""
         for (k, v) in Self.example { out = out.replacingOccurrences(of: "{\(k)}", with: v) }
         return key == "filePattern" ? out + ".mp3" : out
+    }
+}
+
+/// A naming pattern as Finder's Rename format shows it: each field a rounded token,
+/// the text between them typed as it is.
+private final class FieldToken: NSObject {
+    let key: String
+    init(_ key: String) { self.key = key }
+}
+
+private struct PatternTokens: NSViewRepresentable {
+    @Binding var pattern: String
+    let names: [String: String]
+    let label: String
+
+    static func parse(_ p: String) -> [Any] {
+        var out: [Any] = []
+        var rest = Substring(p)
+        while let open = rest.firstIndex(of: "{"), let close = rest[open...].firstIndex(of: "}") {
+            if open > rest.startIndex { out.append(String(rest[..<open])) }
+            out.append(FieldToken(String(rest[rest.index(after: open)..<close])))
+            rest = rest[rest.index(after: close)...]
+        }
+        if !rest.isEmpty { out.append(String(rest)) }
+        return out
+    }
+    static func join(_ objects: [Any]) -> String {
+        objects.map { ($0 as? FieldToken).map { "{\($0.key)}" } ?? "\($0)" }.joined()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTokenField {
+        let f = NSTokenField()
+        f.delegate = context.coordinator
+        f.tokenStyle = .none
+        // Nothing typed turns into a token: only fields from the menu are tokens.
+        f.tokenizingCharacterSet = CharacterSet(charactersIn: "\u{1}")
+        f.completionDelay = 0
+        f.setAccessibilityLabel(label)
+        f.objectValue = Self.parse(pattern)
+        return f
+    }
+
+    func updateNSView(_ f: NSTokenField, context: Context) {
+        context.coordinator.parent = self
+        if f.currentEditor() == nil || Self.join(f.objectValue as? [Any] ?? []) != pattern,
+           Self.join(f.objectValue as? [Any] ?? []) != pattern {
+            f.objectValue = Self.parse(pattern)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTokenFieldDelegate {
+        var parent: PatternTokens
+        init(_ p: PatternTokens) { parent = p }
+
+        func tokenField(_ tokenField: NSTokenField, styleForRepresentedObject representedObject: Any) -> NSTokenField.TokenStyle {
+            representedObject is FieldToken ? .rounded : .none
+        }
+        func tokenField(_ tokenField: NSTokenField, displayStringForRepresentedObject representedObject: Any) -> String? {
+            if let t = representedObject as? FieldToken { return parent.names[t.key] ?? t.key }
+            return representedObject as? String
+        }
+        func tokenField(_ tokenField: NSTokenField, editingStringForRepresentedObject representedObject: Any) -> String? {
+            if let t = representedObject as? FieldToken { return "{\(t.key)}" }
+            return representedObject as? String
+        }
+        func tokenField(_ tokenField: NSTokenField, representedObjectForEditing editingString: String) -> Any? {
+            let parts = PatternTokens.parse(editingString)
+            return parts.count == 1 ? parts[0] : editingString
+        }
+        func controlTextDidChange(_ obj: Notification) { push(obj) }
+        func controlTextDidEndEditing(_ obj: Notification) { push(obj) }
+        private func push(_ obj: Notification) {
+            guard let f = obj.object as? NSTokenField else { return }
+            let v = PatternTokens.join(f.objectValue as? [Any] ?? [])
+            if v != parent.pattern { parent.pattern = v }
+        }
     }
 }
 
@@ -450,7 +532,7 @@ let musicServices: [MusicService] = [
     .init(id: "spotify", name: "Spotify", detail: "Sign in for long and private playlists. Public ones up to 100 tracks work without.", signIn: "spotifyRefreshToken", signInAction: "connectSpotify"),
     .init(id: "deezer", name: "Deezer", detail: "Playlists, albums and matching. No account needed."),
     .init(id: "applemusic", name: "Apple Music", detail: "Matching and covers. No account needed."),
-    .init(id: "soundcloud", name: "SoundCloud", detail: "Public sets and tracks work without an app. Your own app is for private ones.", idKey: "soundcloudClientId", secret: "soundcloudClientSecret",
+    .init(id: "soundcloud", name: "SoundCloud", detail: "Public sets and tracks work without an app. Your own app, for private sets, needs SoundCloud Artist Pro.", idKey: "soundcloudClientId", secret: "soundcloudClientSecret",
           signup: "https://soundcloud.com/you/apps", steps: "SoundCloud lets only Artist Pro subscribers register an app. With one, register it, then copy its Client ID and Client secret here."),
     .init(id: "soundcloud", name: "SoundCloud", detail: "Public playlists work without an account. Sign in for your private ones.",
           signIn: "soundcloudRefreshToken", signInAction: "connectSoundCloud"),
@@ -460,7 +542,8 @@ let musicServices: [MusicService] = [
 
 /// SoundCloud has two ways in (your own app, or signing in through the helper); show only the one in use.
 func shownServices(soundcloudSignIn: Bool) -> [MusicService] {
-    musicServices.filter { $0.id != "soundcloud" || ($0.signIn != nil) == soundcloudSignIn }
+    // Services that aren't supported yet stay hidden until they are.
+    musicServices.filter { $0.available && ($0.id != "soundcloud" || ($0.signIn != nil) == soundcloudSignIn) }
 }
 
 final class Connecting: ObservableObject { @Published var service: MusicService? }
@@ -561,13 +644,16 @@ struct ServicesPane: View {
         pane {
             Section {
                 // SoundCloud: the sign-in when this build has Deckprep's helper, else your own app.
-                ForEach(shownServices(soundcloudSignIn: m.soundcloudSignIn), id: \.name) {
+                ForEach(shownServices(soundcloudSignIn: m.soundcloudSignIn).filter { $0.id != "soundcloud" }, id: \.name) {
                     ServiceRow(service: $0, m: m, connecting: connecting)
                 }
             } header: { Text("Music services") } footer: {
                 hint("Import a playlist with File → Import and a link from any connected service.")
             }
             Section {
+                ForEach(shownServices(soundcloudSignIn: m.soundcloudSignIn).filter { $0.id == "soundcloud" }, id: \.name) {
+                    ServiceRow(service: $0, m: m, connecting: connecting)
+                }
                 TextField("Profile", text: m.str("soundcloudProfile"), prompt: Text("soundcloud.com/yourname"))
                 LabeledContent {
                     Button("Look Up SoundCloud") { send("action", ["id": "soundcloudLookup"]) }
@@ -577,7 +663,7 @@ struct ServicesPane: View {
                     hint("Your sets become playlists, and matching files take their covers and details.")
                 }
             } header: { Text("SoundCloud") } footer: {
-                hint("Reads your public sets and tracks from soundcloud.com, no account or app needed. With Claude set up under AI, it also searches for sets the pages leave out.")
+                hint("Reads your public sets and tracks from soundcloud.com, no account or app needed. With an online AI set up under AI (Claude, ChatGPT, Gemini, Mistral or OpenRouter), it also searches the web for sets the pages leave out.")
             }
             Section {
                 Picker(selection: Binding(get: { String(format: "%g", (m.s["autoApplyScore"] as? NSNumber)?.doubleValue ?? 0.95) },
@@ -743,10 +829,12 @@ struct PrivacyPane: View {
                     hint("Asks GitHub for a new version when the app starts.")
                 }
             } header: { Text("Online") } footer: {
-                HStack(spacing: 4) {
-                    hint("Tempo, key and waveforms are always worked out on this computer. No account, analytics or tracking.")
-                    Button("What leaves your computer") { send("action", ["id": "privacyHelp"]) }.buttonStyle(.link).font(.callout)
+                // The link under the text, leading, as a footer's Learn More link sits in System Settings.
+                VStack(alignment: .leading, spacing: 4) {
+                    hint("Tempo, key and waveforms are always worked out on this Mac. No account, analytics or tracking.")
+                    Button("What Leaves Your Mac…") { send("action", ["id": "privacyHelp"]) }.buttonStyle(.link).font(.callout)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section("Saved on this computer") {
                 LabeledContent {
