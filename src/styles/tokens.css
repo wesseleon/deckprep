@@ -105,7 +105,7 @@
   --quality-tier-320: var(--blue);
   --quality-tier-256: var(--orange);
   --quality-tier-low: var(--red);
-  --qcard-badge: 32px;
+  --qcard-badge: 44px;
   --qcard-range: 6px;
   --col-energy: 56px;
   --loudness-height: 6px;

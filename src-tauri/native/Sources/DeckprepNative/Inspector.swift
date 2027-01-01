@@ -795,10 +795,10 @@ private struct QualityCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: q.tone == "green" ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .font(.title2)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(color(q.tone))
-                    .frame(width: 32, height: 32)
+                    .font(.system(size: 34))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, color(q.tone))
+                    .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(q.grade).font(.headline)
                     Text(q.format).font(.caption).foregroundStyle(.secondary).monospacedDigit()

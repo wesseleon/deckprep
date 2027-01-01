@@ -89,3 +89,32 @@ jobs:
           prerelease: false
           includeUpdaterJson: ${{ steps.sign.outputs.updater }}
           args: ${{ matrix.args }} ${{ steps.sign.outputs.config }}
+
+  # tauri-action names files with the version (Deckprep_0.1.0_x64-setup.exe). The README's
+  # buttons link to releases/latest/download/<name>, so add copies under fixed names.
+  stable-names:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copies without the version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir out && cd out
+          gh release download "$TAG" -R "$REPO" -p '*.dmg' -p '*-setup.exe' -p '*.msi' -p '*.AppImage' -p '*.deb' -p '*.rpm'
+          for f in *; do
+            case "$f" in
+              *.dmg) n=Deckprep_macOS.dmg ;;
+              *-setup.exe) n=Deckprep_Windows-setup.exe ;;
+              *.msi) n=Deckprep_Windows.msi ;;
+              *.AppImage) n=Deckprep_Linux.AppImage ;;
+              *.deb) n=Deckprep_Linux.deb ;;
+              *.rpm) n=Deckprep_Linux.rpm ;;
+              *) continue ;;
+            esac
+            [ "$f" = "$n" ] || cp "$f" "$n"
+            gh release upload "$TAG" -R "$REPO" --clobber "$n"
+          done

@@ -11,7 +11,7 @@ import { AUTHOR, AUTHOR_URL, DONATE_URL } from "./config";
 /** AppKit's About panel, with the LEEEON mark in the credit line. */
 async function showAbout() {
   await invoke("show_about", {
-    view: { name: "Deckprep", version: await getVersion(), author: AUTHOR, url: AUTHOR_URL, legal: "© 2026 · MIT licence", icon: await iconData() },
+    view: { name: "Deckprep", version: await getVersion(), author: AUTHOR, url: AUTHOR_URL, icon: await iconData() },
   });
 }
 

@@ -50,7 +50,10 @@ enum AboutPanel {
         credits.append(NSAttributedString(string: (v["author"] as? String) ?? "LEEEON", attributes: name))
         let nameRange = NSRange(location: linkStart, length: credits.length - linkStart)
         let markHeight = font.capHeight * 1.25
-        credits.append(NSAttributedString(string: " in Amsterdam\n\((v["legal"] as? String) ?? "")", attributes: base))
+        // The copyright line comes from the bundle (tauri.conf.json), below the credits; "legal" adds
+        // another line only when given.
+        let legal = (v["legal"] as? String) ?? ""
+        credits.append(NSAttributedString(string: " in Amsterdam" + (legal.isEmpty ? "" : "\n\(legal)"), attributes: base))
 
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: (v["name"] as? String) ?? "Deckprep",
