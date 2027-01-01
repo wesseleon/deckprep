@@ -1,6 +1,6 @@
 [package]
 name = "deckprep"
-version = "1.2.0"
+version = "1.2.1"
 description = "Prepare music for Pioneer CDJs without rekordbox"
 authors = ["LEEEON"]
 edition = "2024"
