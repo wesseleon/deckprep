@@ -98,13 +98,15 @@
   /* The Quality Check panel. */
   --quality-ring: 72px;
   --quality-bar: 10px;
-  --quality-issue-min: 200px;
-  --quality-issue-bar: 3px;
+  --quality-issue-height: 72px;
+  --quality-issue-bar: 4px;
   --quality-swatch: 8px;
   --quality-tier-lossless: var(--green);
   --quality-tier-320: var(--blue);
   --quality-tier-256: var(--orange);
   --quality-tier-low: var(--red);
+  --qcard-badge: 32px;
+  --qcard-range: 6px;
   --col-energy: 56px;
   --loudness-height: 6px;
   --loudness-tick: 12px;

@@ -10,6 +10,18 @@ struct IKey: Codable, Hashable { let value, label: String }
 struct IRow: Codable, Hashable { let label, value: String; var check: String? }
 struct INotice: Codable, Hashable { let tone, text: String }
 struct ILoudness: Codable, Hashable { let lufs: Double; let peak: Double?; let median: Double? }
+struct IQRange: Codable, Hashable { let fraction: Double; let text, tone: String }
+struct IQCheck: Codable, Hashable { let label, state: String }
+struct IQAdvice: Codable, Hashable { let text: String; let serious: Bool }
+/// The Quality card, worked out in quality.ts (qualityView).
+struct IQuality: Codable, Hashable {
+    let grade, tone, format: String
+    let tier: Int
+    let range: IQRange?
+    let checks: [IQCheck]
+    let advice: [IQAdvice]
+    let checked: Bool
+}
 struct ICue: Codable, Hashable { let slot: Int; let letter, time, comment: String; var ms: Double? = nil }
 struct ICand: Codable, Hashable { let index: Int; let title, detail, source: String; let pct: Int; let art: String? }
 
@@ -38,6 +50,7 @@ struct IOne: Codable {
     var loudness: ILoudness? = nil
     var quality: [String]? = nil
     var qualityChecked: Bool? = nil
+    var qualityView: IQuality? = nil
 }
 
 struct IMany: Codable {
@@ -491,7 +504,9 @@ private struct OneTrack: View {
             if on("loudness"), let l = t.loudness {
                 Section("Loudness") { LoudnessMeter(l: l) }
             }
-            if on("quality") { Section("Quality") {
+            if on("quality"), let q = t.qualityView {
+                Section("Quality") { QualityCard(q: q, busy: busy) { m.op("check") } }
+            } else if on("quality") { Section("Quality") {
                 ForEach(t.quality ?? [], id: \.self) { q in
                     Label {
                         Text(q)
@@ -766,6 +781,86 @@ private struct Hovered<S: Shape>: ButtonStyle {
 
 
 /// How loud a track is against the rest of the stick, so the gain needs no guessing.
+/// The track's quality at a glance: a grade, where its format sits, how far the highs
+/// reach, a checklist, then the advice for anything found.
+private struct QualityCard: View {
+    let q: IQuality
+    let busy: Bool
+    let check: () -> Void
+    private static let tiers = ["Lower", "256", "320", "Lossless"]
+    private static let tierColors: [Color] = [.red, .orange, .blue, .green]
+    private func color(_ tone: String) -> Color { tone == "green" ? .green : tone == "red" ? .red : .orange }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: q.tone == "green" ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .font(.title2)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(color(q.tone))
+                    .frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(q.grade).font(.headline)
+                    Text(q.format).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 3) {
+                ForEach(0..<4, id: \.self) { i in
+                    Text(Self.tiers[i])
+                        .font(.caption2.weight(i == q.tier ? .semibold : .regular))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(i == q.tier ? AnyShapeStyle(.white) : i < q.tier ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                        .background(i == q.tier ? AnyShapeStyle(Self.tierColors[i]) : AnyShapeStyle(.quaternary.opacity(0.6)), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Sound quality")
+            .accessibilityValue(Self.tiers[max(0, min(3, q.tier))])
+            if let r = q.range {
+                VStack(alignment: .leading, spacing: 4) {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.quaternary)
+                            Capsule().fill(color(r.tone)).frame(width: g.size.width * r.fraction)
+                        }
+                    }
+                    .frame(height: 6)
+                    Text(r.text).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 6) {
+                ForEach(q.checks, id: \.label) { c in
+                    Label {
+                        Text(c.label).lineLimit(1).foregroundStyle(c.state == "unknown" ? .tertiary : .primary)
+                    } icon: {
+                        switch c.state {
+                        case "ok": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        case "bad": Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                        case "warn": Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                        default: Image(systemName: "questionmark.circle").foregroundStyle(.tertiary)
+                        }
+                    }
+                    .font(.caption)
+                }
+            }
+            ForEach(q.advice, id: \.text) { a in
+                Text(a.text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((a.serious ? Color.red : Color.orange).opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            if !q.checked {
+                Button("Check Audio", action: check).disabled(busy)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 private struct LoudnessMeter: View {
     let l: ILoudness
     private let lo = -20.0, hi = -4.0
@@ -818,4 +913,22 @@ private extension Double {
         let f = pow(10, Double(p))
         return (self * f).rounded() / f
     }
+}
+
+/// For the probe: the Quality card for a thin MP3 (checked) and an unchecked one, in a window.
+public func probeQuality() -> Int {
+    let thin = IQuality(grade: "Thin", tone: "red", format: "MP3 · 128 kbps · 44.1 kHz", tier: 0, range: IQRange(fraction: 0.73, text: "Highs stop at 16 kHz", tone: "red"),
+                        checks: [IQCheck(label: "Bitrate", state: "bad"), IQCheck(label: "Frequency range", state: "bad"), IQCheck(label: "No clipping", state: "ok"), IQCheck(label: "Stereo", state: "ok"), IQCheck(label: "No long silence", state: "ok"), IQCheck(label: "Plays on every CDJ", state: "ok")],
+                        advice: [IQAdvice(text: "128 kbps: below 256, the highs get thin on a big system. Look for a 320 kbps or lossless copy.", serious: true)], checked: true)
+    let fresh = IQuality(grade: "Not checked yet", tone: "orange", format: "MP3 · 320 kbps · 44.1 kHz", tier: 2, range: nil,
+                         checks: [IQCheck(label: "Bitrate", state: "ok"), IQCheck(label: "Frequency range", state: "unknown"), IQCheck(label: "No clipping", state: "unknown"), IQCheck(label: "Stereo", state: "unknown"), IQCheck(label: "No long silence", state: "unknown"), IQCheck(label: "Plays on every CDJ", state: "ok")],
+                         advice: [], checked: false)
+    let v = Form {
+        Section("Quality") { QualityCard(q: thin, busy: false) {} }
+        Section("Quality") { QualityCard(q: fresh, busy: false) {} }
+    }.formStyle(.grouped).frame(width: 320, height: 620)
+    let w = NSWindow(contentViewController: NSHostingController(rootView: v))
+    w.center()
+    w.makeKeyAndOrderFront(nil)
+    return w.windowNumber
 }

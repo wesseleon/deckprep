@@ -31,3 +31,55 @@ export function median(values: number[]): number | null {
   const m = Math.floor(v.length / 2);
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
+
+/** The inspector's Quality card, worked out once: the web inspector draws it, and the
+ *  native one on macOS (Inspector.swift) gets it as JSON. */
+export interface QualityView {
+  /** "Club quality", "Good", "Thin", "Has problems". */
+  grade: string;
+  tone: "green" | "orange" | "red";
+  /** "MP3 · 128 kbps · 44.1 kHz" */
+  format: string;
+  /** Where the file sits on Lower, 256, 320, Lossless (0–3). */
+  tier: number;
+  /** How far the highs reach, 0–1 of 22 kHz, and in words; null before the audio check. */
+  range: { fraction: number; text: string; tone: "green" | "orange" | "red" } | null;
+  checks: { label: string; state: "ok" | "warn" | "bad" | "unknown" }[];
+  /** The advice for each problem found. */
+  advice: { text: string; serious: boolean }[];
+  checked: boolean;
+}
+
+const SERIOUS_KINDS = new Set(["fakeLossless", "lowSource", "lowBitrate", "clipping", "silentChannel"]);
+export const QUALITY_TIERS = ["Lower", "256", "320", "Lossless"];
+
+export function qualityView(t: TrackItem): QualityView {
+  const issues = qualityIssues(t);
+  const checked = qualityChecked(t);
+  const has = (...k: string[]) => issues.some((i) => k.includes(i.kind));
+  const tier = t.info.lossless ? 3 : t.info.bitrate >= 300 ? 2 : t.info.bitrate >= 256 ? 1 : 0;
+  const serious = issues.some((i) => SERIOUS_KINDS.has(i.kind));
+  const grade = serious ? (has("clipping", "silentChannel") ? "Has problems" : "Thin") : issues.length ? "Good" : tier >= 2 && checked ? "Club quality" : "Good";
+  const tone = serious ? "red" : issues.length || !checked ? "orange" : "green";
+  const rate = t.info.sampleRate ? `${Math.round(t.info.sampleRate / 100) / 10} kHz` : "";
+  const bits = t.info.lossless ? (t.info.bitDepth ? `${t.info.bitDepth}-bit` : "") : t.info.bitrate ? `${t.info.bitrate} kbps` : "";
+  const format = [(t.info.format || t.fileName.split(".").pop() || "").toUpperCase(), bits, rate].filter(Boolean).join(" · ");
+  const cutoff = t.analysis?.cutoffHz ?? null;
+  const range: QualityView["range"] = !checked
+    ? null
+    : cutoff
+      ? { fraction: Math.min(1, cutoff / 22_000), text: `Highs stop at ${Math.round(cutoff / 100) / 10} kHz`, tone: cutoff < 17_000 ? "red" : cutoff < 19_500 ? "orange" : "green" }
+      : has("fakeLossless", "lowSource")
+        ? { fraction: 0.75, text: "The highs stop early", tone: "red" }
+        : { fraction: 1, text: "Full range, up to 20 kHz and beyond", tone: "green" };
+  const st = (bad: boolean, warn = false): QualityView["checks"][number]["state"] => (!checked ? "unknown" : bad ? "bad" : warn ? "warn" : "ok");
+  const checks: QualityView["checks"] = [
+    { label: "Bitrate", state: has("lowBitrate") ? "bad" : tier === 1 ? "warn" : "ok" },
+    { label: "Frequency range", state: st(has("fakeLossless", "lowSource")) },
+    { label: "No clipping", state: st(has("clipping")) },
+    { label: "Stereo", state: st(has("silentChannel"), has("mono")) },
+    { label: "No long silence", state: st(false, has("leadingSilence", "trailingSilence")) },
+    { label: "Plays on every CDJ", state: has("highRate", "heAac") ? "warn" : "ok" },
+  ];
+  return { grade: checked || issues.length ? grade : "Not checked yet", tone, format, tier, range, checks, advice: issues.map((i) => ({ text: i.text, serious: SERIOUS_KINDS.has(i.kind) })), checked };
+}

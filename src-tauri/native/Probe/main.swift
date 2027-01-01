@@ -4,7 +4,13 @@ import DeckprepNative
 setvbuf(stdout, nil, _IONBF, 0)
 let app = NSApplication.shared
 let id = CommandLine.arguments.dropFirst().first ?? "general"
-if id.hasPrefix("apply") {
+if id == "quality" {
+    app.setActivationPolicy(.regular)
+    let n = MainActor.assumeIsolated { probeQuality() }
+    print("WINDOW \(n)")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { exit(0) }
+    app.run()
+} else if id.hasPrefix("apply") {
     // The Apply sheet: apply, apply-running or apply-done; its window number, for screencapture -l.
     app.setActivationPolicy(.regular)
     let n = MainActor.assumeIsolated { probeApply(String(id.dropFirst(6))) }

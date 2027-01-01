@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, CAMELOT, changedFields, cuesChanged, formatCue, HOT_CUE_LETTERS, type CuePoint, formatDuration, keyLabel, type Settings, type Tags, type TrackItem, hotCueStyle } from "../../api";
 import { Badge, Button, Icon, Popup, Switch, TextField } from "../atoms";
 import { CandidateRow, CoverArt, FieldGroup, FormNote, FormRow, FormRows, LoudnessMeter, Waveform } from "../molecules";
-import { qualityChecked, qualityIssues } from "../../quality";
+import { QUALITY_TIERS, qualityChecked, qualityIssues, qualityView, type QualityView } from "../../quality";
 
 interface Props {
   tracks: TrackItem[];
@@ -388,21 +388,7 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
 
       {on("quality") && (
       <FieldGroup title="Quality">
-        {qualityIssues(t).map((q) => (
-          <p key={q.kind} className="notice notice--orange">
-            {q.text}
-          </p>
-        ))}
-        {qualityChecked(t) ? (
-          qualityIssues(t).length === 0 && <p className="form-note">No problems found: full frequency range, no clipping, both channels.</p>
-        ) : (
-          <FormNote>
-            Not checked yet.{" "}
-            <Button variant="plain" disabled={busy} onClick={() => onCheck([t.id])}>
-              Check Audio
-            </Button>
-          </FormNote>
-        )}
+        <QualityCard view={qualityView(t)} busy={busy} onCheck={() => onCheck([t.id])} />
       </FieldGroup>
       )}
 
@@ -590,6 +576,7 @@ function nativeView(tracks: TrackItem[], notation: Settings["keyNotation"], load
         favorite: t.favorite,
         loudness: a?.lufs != null ? { lufs: a.lufs, peak: a.peakDb ?? null, median: loudnessMedian } : null,
         quality: qualityIssues(t).map((q) => q.text),
+        qualityView: qualityView(t),
         qualityChecked: qualityChecked(t),
       },
     };
@@ -766,5 +753,57 @@ export function Inspector(p: Props & { native?: boolean; covered?: boolean; show
     <aside className="inspector" aria-label="Track details" inert={p.shown === false}>
       {p.tracks.length === 1 ? <Single key={p.tracks[0].id} t={p.tracks[0]} {...p} /> : <Many tracks={p.tracks} onBulk={p.onBulk} />}
     </aside>
+  );
+}
+
+/** The track's quality at a glance: a grade, where its format sits, how far the highs reach,
+ *  a checklist, then the advice for anything found. */
+function QualityCard({ view: v, busy, onCheck }: { view: QualityView; busy?: boolean; onCheck: () => void }) {
+  const mark = { ok: "check", warn: "alert", bad: "close", unknown: "help" } as const;
+  return (
+    <div className="qcard">
+      <div className="qcard__head">
+        <span className={`qcard__badge qcard__badge--${v.tone}`}>
+          <Icon name={v.tone === "green" ? "seal" : "alert"} />
+        </span>
+        <span className="qcard__title">
+          <strong>{v.grade}</strong>
+          <span>{v.format}</span>
+        </span>
+      </div>
+      <div className="qcard__tiers" role="img" aria-label={`Sound quality: ${QUALITY_TIERS[v.tier]}`}>
+        {QUALITY_TIERS.map((x, i) => (
+          <span key={x} className={i === v.tier ? `qcard__tier qcard__tier--on qcard__tier--${i}` : i < v.tier ? `qcard__tier qcard__tier--below qcard__tier--${i}` : "qcard__tier"}>
+            {x}
+          </span>
+        ))}
+      </div>
+      {v.range && (
+        <div className="qcard__range">
+          <span className="qcard__range-bar">
+            <span className={`qcard__range-fill qcard__range-fill--${v.range.tone}`} style={{ width: `${v.range.fraction * 100}%` }} />
+          </span>
+          <span className="qcard__range-text">{v.range.text}</span>
+        </div>
+      )}
+      <ul className="qcard__checks">
+        {v.checks.map((c) => (
+          <li key={c.label} className={`qcard__check qcard__check--${c.state}`}>
+            <Icon name={mark[c.state]} small />
+            {c.label}
+          </li>
+        ))}
+      </ul>
+      {v.advice.map((a) => (
+        <p key={a.text} className={a.serious ? "notice notice--red" : "notice notice--orange"}>
+          {a.text}
+        </p>
+      ))}
+      {!v.checked && (
+        <Button disabled={busy} onClick={onCheck}>
+          Check Audio
+        </Button>
+      )}
+    </div>
   );
 }
