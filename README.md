@@ -14,7 +14,7 @@ Get your music ready for Pioneer CDJs and XDJs without rekordbox. Open a USB sti
 
 Runs on macOS, Windows and Linux, in light and dark, with the look of each system.
 
-![Deckprep with the demo library: the track list and the inspector](docs/screenshots/library.png)
+![Deckprep with a real stick: the track list and the inspector](docs/screenshots/library.png)
 
 ## What it does
 
@@ -22,7 +22,7 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
 - **Analysis.** BPM, beat grid, key, energy (1–10) and loudness are worked out on your computer. Waveforms are written in the formats the players show: preview, scrolling, colour, and the CDJ-3000's 3-band waveform (bass, mids and highs). The inspector shows the 3-band waveform with the hot cues; click it to play from there.
 - **Loudness meter.** Each track's loudness (LUFS) and peak, set against the rest of the stick, with a hint such as "3 dB louder than most of this stick: turn the gain down a little".
 - **Quality check.** A score, the files by sound quality and a tile per kind of problem (click one to see only those). Finds "lossless" files made from MP3s (the highs stop at about 16 kHz), low-bitrate files, clipping, mono or a silent channel, long silence at the start or end, and sample rates older players can't play. Each gets a plain reason in the inspector and under *Quality Check* in the sidebar.
-  ![The quality check on a "lossless" file made from an MP3](docs/screenshots/quality-check.png)
+  ![The quality check: a score, the files by sound quality and a tile per kind of problem, with the quality card in the inspector](docs/screenshots/quality-check.png)
 - **Favourites.** Click the heart on a track. On the stick it gets five stars and goes into a *Favourites* playlist, so you find it on Pioneer and Engine DJ players. Favourites are read back from the stick next time.
 - **Stats.** Genres, a Camelot key wheel, BPM and energy spread, loudness, formats, sample rates and eras for the stick or folder, plus a library health score with one-click fixes.
 - **Clean up names.** Evens out genre spellings ("deep-house", "Deep House ") and artist names ("KINGS OF TOMORROW", "ft." and "feat."). Changes show up for review like any other.
@@ -30,21 +30,22 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
 - **Play a set.** Right-click a playlist and choose *Play Set*: its tracks play in order, each from its first cue.
 - **Mix points.** Between every two tracks of a set, Deckprep finds where B comes in, where the bass swaps and where A leaves, on 8-, 16- and 32-bar phrases from the beat grid and each track's bass and energy. Choose *Blend* (32 bars), *Rolling* (16 bars with a bass swap) or *Drop Swap* (a cut on the phrase); it suggests one from the keys and tempos. Drum & bass goes drop to drop, with a double drop if you like, and half or double time is matched (87 into 174).
 - **DJ Tutor.** Open a handover in a set for the moves, step by step: "Set B's tempo to −1.6%", "Start B at 1:22", "Swap the bass at 1:30", "A is out at 1:38". *Play Mix* plays both decks with the fader and bass EQ moves, on repeat if you like, so you hear the transition before you try it.
-  ![The DJ Tutor: a rolling mix with both decks' faders and bass, the steps and Play Mix](docs/screenshots/tutor.png)
+  ![The DJ Tutor: both decks' waveforms shrinking with their faders, the bass swap, the steps and Play Mix](docs/screenshots/tutor.png)
 - **Sets in chapters.** Build a night of up to 8 hours from chapters (Warm-Up, Opening, Build, Peak Time, After the Peak, Closing, Sunrise, Back to Back), each with its own energy curve. *Plan Tracks* fills them from the library by energy, tempo and key, timed to the minute with the real track lengths and mix points. A chart shows the planned energy against the tracks.
-  ![A set of three chapters with the planned energy against the tracks, timed to the minute](docs/screenshots/set.png)
+  ![A set of three chapters on a timeline, the planned energy against the tracks, timed to the minute](docs/screenshots/set.png)
 - **Gigs.** A gig has a venue, date, start time and slot length, and the sets you'll play there. Deckprep says whether they fill the slot ("12 min short of the 2 h slot") and gives every track its clock time. *Make Gig Crate* puts all of it in one playlist on the stick, or exports it for rekordbox (XML), Traktor (NML) or Serato (a crate).
-  ![A gig: venue, date and slot, and whether its sets fill it](docs/screenshots/gig.png)
+  ![A gig: the slot as a bar with its set laid in, and whether it fills it](docs/screenshots/gig.png)
 - **Smart crates.** Saved rules (genre, tempo, energy, key and the keys that mix with it, year, date added, favourites) that update as the library changes, like a smart folder. They go onto the stick as playlists with Apply. Sets, gigs and smart crates are saved in `PIONEER/DECKPREP/planner.json` on the stick, so they travel with it.
 - **Details and covers.** Matches come from Deezer and Apple Music (no account needed), and from Spotify too once you sign in. Spotify and SoundCloud playlists, or a pasted tracklist, can be imported to match your files to the right releases.
 - **SoundCloud without an app.** SoundCloud now lets only Artist Pro subscribers register an API app, so Deckprep reads public SoundCloud pages instead: paste a set link in Import, a track link in the inspector for its cover and details, or your profile in Settings → SoundCloud and choose *Look Up SoundCloud* to turn your sets into playlists and give matching files their covers. SoundCloud's pages list only some of a profile's sets; with an online AI set up (Claude, ChatGPT, Gemini, Mistral or OpenRouter), it searches the web for the rest, using that provider's own search. Signing in, or your own app if you have Artist Pro, adds private sets.
 - **One file format.** Optionally converts everything to FLAC, AIFF, WAV or MP3 at a bit depth and sample rate you choose. MP3 and AAC files are left alone unless you ask, since converting them only makes them bigger.
 - **Review first.** Every change shows the old value next to it; nothing is written until you press Apply. The stick's previous library is backed up in `PIONEER/DECKPREP/`.
+  ![Apply Changes: what will be written to the stick, before anything is](docs/screenshots/apply.png)
 - **Save location.** Write to the open stick, or copy everything to another folder or stick.
 - **Linked sticks.** Right-click a stick and choose *Link with…* another one, such as a backup. When both are plugged in, Deckprep offers to sync them: music added to either is copied to the other, a retagged file replaces the older copy, and playlists, sets, gigs and crates are merged. A track removed from one is moved to `PIONEER/DECKPREP/Removed` on the other, never deleted. Press Apply on each stick afterwards so its library for the players includes everything.
 - **Choose what you use.** The first-run tour and Settings → View turn features on or off (writing tags, renaming, the Engine DJ library, sets and gigs), and pick the track list's columns and the inspector's sections.
 
-![Stats for the demo library: health score, genres, key wheel, BPM and energy](docs/screenshots/stats.png)
+![Stats for a stick: health score, genres, key wheel and BPM](docs/screenshots/stats.png)
 
 ## Without AI, and with AI
 

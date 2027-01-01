@@ -85,8 +85,10 @@ export function newSet(name: string): DjSet {
 }
 
 export function newGig(name: string): Gig {
+  // Today on this computer's clock; toISOString would give the UTC date, yesterday just after midnight here.
   const d = new Date();
-  return { id: newId(), name, venue: "", date: d.toISOString().slice(0, 10), start: "23:00", slotMinutes: 120, setIds: [] };
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return { id: newId(), name, venue: "", date: today, start: "23:00", slotMinutes: 120, setIds: [] };
 }
 
 export function newCrate(name: string): SmartCrate {

@@ -23,6 +23,18 @@ fn volume(p: PathBuf) -> Volume {
     }
 }
 
+/// macOS: volumes Finder hides, such as the Mac's own Recovery volume, are mounted "nobrowse".
+#[cfg(target_os = "macos")]
+fn browsable(p: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return true };
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return true;
+    }
+    st.f_flags & (libc::MNT_DONTBROWSE as u32) == 0
+}
+
 fn children(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
 }
@@ -32,7 +44,7 @@ pub fn list() -> Vec<Volume> {
     #[cfg(target_os = "macos")]
     {
         // The boot disk shows up in /Volumes as a link to /.
-        out.extend(children(Path::new("/Volumes")).into_iter().filter(|p| std::fs::canonicalize(p).map(|c| c != Path::new("/")).unwrap_or(true)));
+        out.extend(children(Path::new("/Volumes")).into_iter().filter(|p| std::fs::canonicalize(p).map(|c| c != Path::new("/")).unwrap_or(true)).filter(|p| browsable(p)));
     }
     #[cfg(target_os = "linux")]
     {

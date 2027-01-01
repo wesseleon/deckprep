@@ -24,13 +24,13 @@ const tabs = [
   { id: "ai", label: "AI, or not" },
 ];
 
-// From the demo library: made-up tracks with planted problems.
+// From a real stick, as Deckprep's Quality Check found it.
 const crate = [
-  { title: "Coastline", artist: "Teo Marchetti", spec: "FLAC · 120 BPM · 2A", verdict: "Ready", tone: "ok" },
-  { title: "Neon Rain", artist: "Marisol Dune", spec: "“FLAC” · the highs stop at 16 kHz", verdict: "Made from an MP3", tone: "no" },
-  { title: "teo_marchetti - golden_hour_drive.mp3", artist: "No tags", spec: "MP3 · no artist, title or cover", verdict: "Fix the name", tone: "fix" },
-  { title: "Pressure System", artist: "KRSNA Unit", spec: "WAV · 132 BPM", verdict: "Clipping", tone: "no" },
-  { title: "Velvet Static", artist: "Marisol Dune", spec: "MP3 · one channel", verdict: "Mono", tone: "fix" },
+  { title: "Body Control Officer", artist: "Chlär", spec: "MP3 320 · 143 BPM · 3A", verdict: "Ready", tone: "ok" },
+  { title: "Jaguar", artist: "Victoria Monét", spec: "MP3 · 128 kbps, clipped in 36 places", verdict: "Low bitrate", tone: "no" },
+  { title: "Fender Bender", artist: "No artist", spec: "MP3 192 · no artist or cover", verdict: "Needs a look", tone: "fix" },
+  { title: "Ball So Hard", artist: "Undefined.", spec: "MP3 320 · silent at the end", verdict: "Silence", tone: "fix" },
+  { title: "Kuliki", artist: "Locked club", spec: "AAC · 96 kbps", verdict: "Low bitrate", tone: "no" },
 ];
 
 const checks = [
@@ -107,7 +107,7 @@ const checks = [
             </span>
             <Record
               src="library.webp"
-              alt="Deckprep with the demo library: the track list with BPM, key and covers, and the inspector"
+              alt="Deckprep with a real stick: the track list with BPM, key and covers, and the inspector"
               label="The library"
               cat="DKP-01"
               intro
@@ -144,7 +144,7 @@ const checks = [
                 </li>
               ))}
             </ol>
-            <figcaption class="fine">From the demo library: made-up tracks, with problems planted on purpose.</figcaption>
+            <figcaption class="fine">From a real stick, as the Quality Check found it.</figcaption>
           </figure>
         </div>
         <Record
@@ -175,7 +175,7 @@ const checks = [
           </div>
           <Record
             src="stats.webp"
-            alt="Stats for the demo library: health score, genres, a Camelot key wheel, BPM and energy"
+            alt="Stats for a stick: health score, genres, a Camelot key wheel and BPM"
             label="Stats"
             cat="DKP-03"
           />
@@ -310,7 +310,7 @@ const checks = [
 
     <footer class="foot">
       <p>Made by <a href="https://www.leeeon.studio">LEEEON</a> in Amsterdam. MIT licence.</p>
-      <p>The screenshots show a demo library of made-up tracks. Pioneer, rekordbox and Engine DJ are trademarks of their owners; Deckprep isn’t affiliated with them.</p>
+      <p>Pioneer, rekordbox and Engine DJ are trademarks of their owners; Deckprep isn’t affiliated with them.</p>
     </footer>
 
     <script>

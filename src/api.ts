@@ -122,8 +122,8 @@ export const cuesChanged = (t: TrackItem) => JSON.stringify(t.cues ?? []) !== JS
 
 /** A cue time as the players show it: m:ss.t */
 export const formatCue = (ms: number) => {
-  const s = ms / 1000;
-  return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+  const t = Math.round(ms / 100); // tenths, rounded once so 59.96 s shows as 1:00.0
+  return `${Math.floor(t / 600)}:${((t % 600) / 10).toFixed(1).padStart(4, "0")}`;
 };
 
 export type DjApp = "rekordbox" | "traktor" | "serato";
@@ -499,8 +499,9 @@ export const keyLabel = (camelot: string, notation: Settings["keyNotation"]) => 
 
 export function formatDuration(s: number) {
   if (!s) return "";
-  const m = Math.floor(s / 60);
-  return `${m}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+  // Round the whole first, so 4:59.6 becomes 5:00 and not 4:60.
+  const t = Math.round(s);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 }
 
 /** The macOS accent colours, in System Settings' order, then Deckprep's lime (colours as in tokens.css). */
