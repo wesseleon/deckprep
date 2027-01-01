@@ -1,0 +1,24 @@
+---
+// A screenshot as a record in its white-label sleeve. Clicking pulls it all
+// the way out (and back in).
+interface Props {
+  src: string;
+  alt: string;
+  label: string;
+  cat: string;
+  intro?: boolean;
+}
+const { src, alt, label, cat, intro = false } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+<figure class:list={["record", { "record--intro": intro }]} data-record>
+  <button class="record__pull" type="button" aria-pressed="false" aria-label={`Pull out: ${label}`}>
+    <img src={`${base}/shots/${src}`} alt={alt} width="1600" height="1000" loading={intro ? "eager" : "lazy"} decoding="async" />
+  </button>
+  <div class="record__sleeve" aria-hidden="true">
+    <span class="record__label">
+      <span class="record__cat">{cat}</span>
+      <span class="record__title">{label}</span>
+    </span>
+  </div>
+</figure>

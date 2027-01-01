@@ -1,0 +1,344 @@
+---
+import "@fontsource-variable/archivo/wdth.css";
+import "../styles/tokens.css";
+import "../styles/site.css";
+import Record from "../components/Record.astro";
+
+const version = "1.2.0";
+const repo = "https://github.com/wesseleon/deckprep";
+const dl = `${repo}/releases/latest/download`;
+const downloads = [
+  { os: "mac", name: "macOS", file: `${dl}/Deckprep_macOS.dmg`, note: "Apple silicon and Intel" },
+  { os: "win", name: "Windows", file: `${dl}/Deckprep_Windows-setup.exe`, note: "Windows 10 and 11" },
+  { os: "linux", name: "Linux", file: `${dl}/Deckprep_Linux.AppImage`, note: "AppImage, or .deb and .rpm on the releases page" },
+];
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+// The bin's dividers, front to back. Each tab sits a little further right and higher.
+const tabs = [
+  { id: "ready", label: "Ready or not" },
+  { id: "tags", label: "Tags & keys" },
+  { id: "sets", label: "Sets & gigs" },
+  { id: "bring", label: "Your library" },
+  { id: "stick", label: "The stick" },
+  { id: "ai", label: "AI, or not" },
+];
+
+// From the demo library: made-up tracks with planted problems.
+const crate = [
+  { title: "Coastline", artist: "Teo Marchetti", spec: "FLAC · 120 BPM · 2A", verdict: "Ready", tone: "ok" },
+  { title: "Neon Rain", artist: "Marisol Dune", spec: "“FLAC” · the highs stop at 16 kHz", verdict: "Made from an MP3", tone: "no" },
+  { title: "teo_marchetti - golden_hour_drive.mp3", artist: "No tags", spec: "MP3 · no artist, title or cover", verdict: "Fix the name", tone: "fix" },
+  { title: "Pressure System", artist: "KRSNA Unit", spec: "WAV · 132 BPM", verdict: "Clipping", tone: "no" },
+  { title: "Velvet Static", artist: "Marisol Dune", spec: "MP3 · one channel", verdict: "Mono", tone: "fix" },
+];
+
+const checks = [
+  ["“Lossless” files made from MP3s", "the highs stop at about 16 kHz"],
+  ["Low bitrates", "anything that will sound thin on a club system"],
+  ["Clipping", "and how often it happens"],
+  ["Mono, or a silent channel", "one side of the mix missing"],
+  ["Long silence", "at the start or the end"],
+  ["Sample rates", "that older players can’t play"],
+  ["AAC files named .flac", "common with downloads; players refuse them, so they’re renamed"],
+];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Deckprep: get your music ready for the CDJs</title>
+    <meta name="description" content="A free app for macOS, Windows and Linux that gets a USB stick ready for Pioneer CDJs, XDJs and Engine DJ players, without rekordbox." />
+    <meta name="theme-color" content="#bdb8ab" />
+    <link rel="icon" href={`${base}/favicon.png`} />
+    <meta property="og:title" content="Deckprep" />
+    <meta property="og:description" content="Get your music ready for Pioneer CDJs and XDJs, without rekordbox." />
+    <meta property="og:image" content={`https://wesseleon.github.io${base}/shots/library.webp`} />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the page</a>
+
+    <header class="bin">
+      <nav class="bin__tabs" aria-label="Sections">
+        <a class="tab tab--front" href="#top" style="--i:0">
+          <img src={`${base}/icon.png`} alt="" width="28" height="28" />
+          Deckprep
+        </a>
+        {tabs.map((t, i) => (
+          <a class="tab" href={`#${t.id}`} style={`--i:${i + 1}`}>{t.label}</a>
+        ))}
+      </nav>
+    </header>
+
+    <main id="main">
+      <!-- Front divider -->
+      <section class="divider divider--front" id="top" aria-labelledby="hero-title">
+        <div class="hero">
+          <div class="hero__copy">
+            <h1 id="hero-title" class="display">Your music, ready for the CDJs.</h1>
+            <p class="lede">
+              Open a USB stick or a music folder. Deckprep shows which tracks the players can play and which still need
+              work, fills in BPM, key, covers and details, and writes a stick that Pioneer CDJs, XDJs and Engine DJ
+              players read. No rekordbox needed.
+            </p>
+
+            <div class="get" data-get>
+              <a class="band band--primary" href={downloads[0].file} data-dl="primary">
+                <svg class="band__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16" /></svg>
+                <span>Download for <span data-dl-name>{downloads[0].name}</span></span>
+              </a>
+              <ul class="get__others" aria-label="Other systems">
+                {downloads.map((d) => (
+                  <li data-os={d.os}><a href={d.file}>{d.name}</a></li>
+                ))}
+                <li><a href={`${repo}/releases/latest`}>All downloads</a></li>
+              </ul>
+              <p class="get__note" data-dl-note>
+                Free and open source. On a Mac, open it the first time with right-click → Open: the app isn’t notarised.
+              </p>
+            </div>
+          </div>
+
+          <div class="hero__record">
+            <span class="sticker" aria-label={`Free, version ${version}`}>
+              <strong>Free</strong>
+              <span>v{version}</span>
+            </span>
+            <Record
+              src="library.webp"
+              alt="Deckprep with the demo library: the track list with BPM, key and covers, and the inspector"
+              label="The library"
+              cat="DKP-01"
+              intro
+            />
+          </div>
+        </div>
+      </section>
+
+      <!-- Ready or not -->
+      <section class="divider" id="ready" aria-labelledby="ready-title" style="--tab:1">
+        <span class="divider__tab" aria-hidden="true">Ready or not</span>
+        <div class="split">
+          <div class="split__text">
+            <h2 id="ready-title" class="h2">See what the players will refuse, before the gig.</h2>
+            <p class="body">
+              Every track gets a plain verdict and a reason. Tracks rekordbox already exported stay as they are, with
+              their cue points and waveforms; new or changed files are marked for processing.
+            </p>
+            <ul class="checks">
+              {checks.map(([what, why]) => (
+                <li><strong>{what}</strong> <span>{why}</span></li>
+              ))}
+            </ul>
+          </div>
+
+          <figure class="crate">
+            <ol class="crate__rows">
+              {crate.map((t) => (
+                <li class:list={["crate__row", `crate__row--${t.tone}`]}>
+                  <span class="crate__title">{t.title}</span>
+                  <span class="crate__artist">{t.artist}</span>
+                  <span class="crate__spec">{t.spec}</span>
+                  <span class="stamp">{t.verdict}</span>
+                </li>
+              ))}
+            </ol>
+            <figcaption class="fine">From the demo library: made-up tracks, with problems planted on purpose.</figcaption>
+          </figure>
+        </div>
+        <Record
+          src="quality-check.webp"
+          alt="The quality check on a “lossless” file made from an MP3: the score, the files by sound quality and a tile per problem"
+          label="Quality check"
+          cat="DKP-02"
+        />
+      </section>
+
+      <!-- Tags & keys -->
+      <section class="divider" id="tags" aria-labelledby="tags-title" style="--tab:2">
+        <span class="divider__tab" aria-hidden="true">Tags & keys</span>
+        <div class="split split--flip">
+          <div class="split__text">
+            <h2 id="tags-title" class="h2">BPM, key and covers, filled in.</h2>
+            <p class="body">
+              BPM, beat grid, key in Camelot, energy from 1 to 10 and loudness are measured on your computer.
+              Covers and details come from Deezer and Apple Music, no account needed. Every change shows the old value
+              next to it.
+            </p>
+            <dl class="facts">
+              <div><dt>Waveforms</dt><dd>Preview, scrolling, colour and the CDJ-3000’s 3-band, the formats the players show.</dd></div>
+              <div><dt>Loudness</dt><dd>“3 dB louder than most of this stick: turn the gain down a little.”</dd></div>
+              <div><dt>Names</dt><dd>Evens out “deep-house” and “Deep House ”, “ft.” and “feat.”, with fixed rules.</dd></div>
+              <div><dt>Favourites</dt><dd>Click the heart: five stars and a Favourites playlist on the stick.</dd></div>
+            </dl>
+          </div>
+          <Record
+            src="stats.webp"
+            alt="Stats for the demo library: health score, genres, a Camelot key wheel, BPM and energy"
+            label="Stats"
+            cat="DKP-03"
+          />
+        </div>
+      </section>
+
+      <!-- Sets & gigs -->
+      <section class="divider" id="sets" aria-labelledby="sets-title" style="--tab:3">
+        <span class="divider__tab" aria-hidden="true">Sets & gigs</span>
+        <h2 id="sets-title" class="h2 h2--wide">Plan the night, not just the stick.</h2>
+        <div class="trio">
+          <div class="trio__item">
+            <Record src="set.webp" alt="A set of three chapters with the planned energy against the tracks, timed to the minute" label="Sets in chapters" cat="DKP-04" />
+            <h3 class="h3">Sets in chapters</h3>
+            <p class="body">Warm-up to sunrise, up to eight hours. Plan Tracks fills each chapter by energy, tempo and key, timed with the real track lengths.</p>
+          </div>
+          <div class="trio__item">
+            <Record src="tutor.webp" alt="The DJ Tutor: a rolling mix with both decks’ faders and bass, the steps and Play Mix" label="DJ Tutor" cat="DKP-05" />
+            <h3 class="h3">Mix points and the DJ Tutor</h3>
+            <p class="body">“Start B at 1:22. Swap the bass at 1:30.” Play Mix plays both decks with the fader and EQ moves, so you hear the transition first.</p>
+          </div>
+          <div class="trio__item">
+            <Record src="gig.webp" alt="A gig: venue, date and slot, and whether its sets fill it" label="Gigs" cat="DKP-06" />
+            <h3 class="h3">Gigs</h3>
+            <p class="body">Venue, date and slot. It tells you when you’re “12 min short of the 2 h slot”, and puts the whole gig in one playlist.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Your library -->
+      <section class="divider" id="bring" aria-labelledby="bring-title" style="--tab:4">
+        <span class="divider__tab" aria-hidden="true">Your library</span>
+        <div class="split">
+          <div class="split__text">
+            <h2 id="bring-title" class="h2">Bring the crates you already have.</h2>
+            <p class="body">
+              Cues, five-star ratings and playlists come across from the other DJ apps, and playlists from the streaming
+              services match your files to the right releases. Everything waits for your review before it touches the stick.
+            </p>
+          </div>
+          <ul class="sources">
+            <li><strong>rekordbox</strong><span>collection XML</span></li>
+            <li><strong>Traktor</strong><span>found on its own</span></li>
+            <li><strong>Serato</strong><span>found on its own</span></li>
+            <li><strong>Spotify</strong><span>playlists</span></li>
+            <li><strong>SoundCloud</strong><span>sets, no app needed</span></li>
+            <li><strong>A tracklist</strong><span>pasted as text</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- The stick -->
+      <section class="divider" id="stick" aria-labelledby="stick-title" style="--tab:5">
+        <span class="divider__tab" aria-hidden="true">The stick</span>
+        <div class="split split--flip">
+          <div class="split__text">
+            <h2 id="stick-title" class="h2">Nothing is written until you press Apply.</h2>
+            <p class="body">
+              Apply shows what will change, then writes the tags, covers, analysis and playlists. The stick’s previous
+              library is backed up on the stick itself.
+            </p>
+            <dl class="facts">
+              <div><dt>Linked sticks</dt><dd>Link a stick with its backup. Music added to either is copied to the other; removed tracks are moved aside, never deleted.</dd></div>
+              <div><dt>One format</dt><dd>Optionally convert everything to FLAC, AIFF, WAV or MP3 at the bit depth and sample rate you choose.</dd></div>
+              <div><dt>Engine DJ</dt><dd>Writes the Engine DJ library too, for players that run Engine DJ.</dd></div>
+            </dl>
+          </div>
+          <div class="card">
+            <table class="players">
+              <caption>What each player plays</caption>
+              <thead>
+                <tr><th scope="col">Format</th><th scope="col">CDJ-2000NXS and older</th><th scope="col">NXS2, CDJ-3000, XDJ-1000MK2 and newer</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">MP3, AAC, WAV, AIFF</th><td>Yes</td><td>Yes</td></tr>
+                <tr><th scope="row">FLAC, ALAC</th><td class="no">No</td><td>Yes</td></tr>
+                <tr><th scope="row">Sample rates</th><td>Up to 48 kHz</td><td>Up to 96 kHz</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- AI, or not -->
+      <section class="divider" id="ai" aria-labelledby="ai-title" style="--tab:6">
+        <span class="divider__tab" aria-hidden="true">AI, or not</span>
+        <h2 id="ai-title" class="h2 h2--wide">Almost everything works without AI, an account or the internet.</h2>
+        <div class="ai">
+          <div class="ai__col">
+            <h3 class="h3">Without AI</h3>
+            <ul class="plain">
+              <li>Reading and writing the stick, waveforms and beat grids</li>
+              <li>BPM, key, energy and loudness, measured on your computer</li>
+              <li>Quality check, favourites, stats and the health score</li>
+              <li>Cleaning up names, with fixed rules</li>
+              <li>Covers and details from Deezer and Apple Music</li>
+              <li>Importing from rekordbox, Traktor, Serato, Spotify and SoundCloud</li>
+              <li>Mix points, the DJ Tutor, sets, gigs and smart crates</li>
+              <li>Converting formats and syncing linked sticks</li>
+            </ul>
+          </div>
+          <div class="ai__col ai__col--ai">
+            <h3 class="h3">With AI, if you want it</h3>
+            <ul class="plain">
+              <li><strong>Fix Names</strong> splits messy file names such as <code>artist_-_title_(extended_mix)_320</code> into artist, title and mix. Run it on your computer (Apple Intelligence, Windows AI, Ollama, LM Studio, oMLX) or online with your own account. Only names and tags are sent, never audio.</li>
+              <li><strong>Look Up SoundCloud</strong> finds the sets a profile’s pages don’t list, with the web search of Claude, ChatGPT, Gemini, Mistral or OpenRouter.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- The sticker field: the close -->
+      <section class="field" aria-labelledby="close-title">
+        <h2 id="close-title" class="field__title">Free, for macOS, Windows and Linux.</h2>
+        <ul class="field__bands">
+          {downloads.map((d) => (
+            <li>
+              <a class="band band--dark" href={d.file}>
+                <svg class="band__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16" /></svg>
+                <span>{d.name}</span>
+              </a>
+              <span class="field__note">{d.note}</span>
+            </li>
+          ))}
+        </ul>
+        <p class="field__more">
+          <a href={`${repo}`}>Source code on GitHub</a>
+          <a href="https://paypal.me/wlb02">Donate to Deckprep</a>
+        </p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p>Made by <a href="https://www.leeeon.studio">LEEEON</a> in Amsterdam. MIT licence.</p>
+      <p>The screenshots show a demo library of made-up tracks. Pioneer, rekordbox and Engine DJ are trademarks of their owners; Deckprep isn’t affiliated with them.</p>
+    </footer>
+
+    <script>
+      // Point the main download at the visitor's system.
+      const ua = (navigator as any).userAgentData?.platform || navigator.platform || navigator.userAgent;
+      const os = /win/i.test(ua) ? "win" : /linux|x11/i.test(ua) && !/android/i.test(ua) ? "linux" : /mac/i.test(ua) ? "mac" : null;
+      if (os) {
+        const li = document.querySelector<HTMLLIElement>(`.get__others [data-os="${os}"]`);
+        const a = li?.querySelector("a");
+        const primary = document.querySelector<HTMLAnchorElement>('[data-dl="primary"]');
+        if (a && primary) {
+          primary.href = a.href;
+          primary.querySelector("[data-dl-name]")!.textContent = a.textContent;
+          li!.hidden = true;
+          if (os !== "mac") document.querySelector("[data-dl-note]")!.textContent = "Free and open source. Updates install from inside the app.";
+        }
+      } else {
+        document.querySelector<HTMLLIElement>('.get__others [data-os="mac"]')!.hidden = true;
+      }
+
+      // Records: click to pull one out of its sleeve, click again to put it back.
+      for (const fig of document.querySelectorAll<HTMLElement>("[data-record]")) {
+        const btn = fig.querySelector<HTMLButtonElement>(".record__pull")!;
+        btn.addEventListener("click", () => {
+          const out = fig.toggleAttribute("data-out");
+          btn.setAttribute("aria-pressed", String(out));
+        });
+      }
+    </script>
+  </body>
+</html>

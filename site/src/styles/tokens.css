@@ -1,0 +1,63 @@
+/* The record bin: grey chipboard dividers, white-label sleeves, marker ink,
+   violet stamp ink and the shop's lime price sticker (Deckprep's own green). */
+:root {
+  /* colour */
+  --board: #bdb8ab;          /* chipboard divider */
+  --board-deep: #a8a395;     /* its cut edge and the divider behind */
+  --board-shade: #8f8a7d;
+  --sleeve: #f5f6f3;         /* white-label sleeve */
+  --sleeve-edge: #dcddd8;
+  --ink: #18181b;            /* marker */
+  --ink-soft: #3b3a36;       /* body text on board and sleeve */
+  --stamp: #4a3bc9;          /* rubber-stamp ink */
+  --stamp-red: #b3261e;      /* refused */
+  --lime: #c6e43b;           /* price sticker, Deckprep green */
+  --lime-deep: #a9c81f;
+  --lime-ink: #1d2405;       /* text on lime */
+  --shop: #2a2926;           /* the bin's floor, seen at the very bottom */
+
+  /* type */
+  --font: "Archivo Variable", system-ui, sans-serif;
+  --text-xs: 0.8125rem;   /* 13 */
+  --text-sm: 0.9375rem;   /* 15 */
+  --text-md: 1.125rem;    /* 18 */
+  --text-lg: 1.3125rem;   /* 21 */
+  --text-xl: 1.75rem;     /* 28 */
+  --text-2xl: 2.5rem;     /* 40 */
+  --text-display: clamp(2.75rem, 6.2vw, 5.5rem);
+  --text-h2: clamp(2rem, 3.8vw, 3.25rem);
+  --wide: 125%;
+  --semi-wide: 112%;
+  --narrow: 75%;
+  --tight: 62%;
+
+  /* space */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+  --s8: 4.5rem;
+  --s9: 7rem;
+  --page: min(1240px, 100% - 2 * var(--s5));
+  --measure: 62ch;
+
+  /* shape */
+  --r-board: 14px;
+  --r-tab: 12px;
+  --r-sleeve: 3px;
+  --r-control: 999px;
+  --tab-h: 2.75rem;
+
+  /* depth */
+  --lift: 0 1px 1px rgb(40 36 28 / 0.18), 0 10px 24px -8px rgb(40 36 28 / 0.35);
+  --lift-high: 0 2px 3px rgb(40 36 28 / 0.2), 0 28px 50px -18px rgb(40 36 28 / 0.55);
+  --stack: 0 -1px 0 rgb(255 255 255 / 0.35) inset, 0 -14px 24px -16px rgb(40 36 28 / 0.55);
+
+  /* motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --slow: 900ms;
+  --quick: 240ms;
+}

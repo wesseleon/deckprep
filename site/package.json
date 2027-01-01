@@ -1,0 +1,15 @@
+{
+  "name": "deckprep-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "shots": "node scripts/shots.mjs",
+    "dev": "npm run shots && astro dev",
+    "build": "npm run shots && astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.3",
+    "astro": "^7.5.8"
+  }
+}
