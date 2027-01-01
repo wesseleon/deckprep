@@ -36,7 +36,8 @@ function track(i: number): TrackItem {
 
 const library: LibraryView = {
   root: "/Volumes/STICK", name: "STICK", hasExport: true,
-  tracks: Array.from({ length: 60 }, (_, i) => track(i)),
+  // ?tracks=3000 in the address tries the interface on a big library.
+  tracks: Array.from({ length: Number(new URLSearchParams(location.search).get("tracks")) || 60 }, (_, i) => track(i)),
   playlists: [
     { id: "stick:1", name: "DISCO", source: "stick", url: null, trackIds: ["/Groovy/1.mp3"], missing: [] },
     { id: "sp:1", name: "Friday warm-up", source: "spotify", url: null, trackIds: ["/Groovy/2.mp3", "/Groovy/3.mp3"], missing: [] },
@@ -54,7 +55,7 @@ const settings: SettingsView = {
     rename: false,
     filePattern: "{artist} - {title}",
     folderPattern: "{genre}/{artist}", theme: "system", accent: "system", checkUpdates: false, glass: true, online: true,
-    spotifyClientId: "", soundcloudClientId: "", recent: ["/Volumes/STICK"],
+    spotifyClientId: "", soundcloudClientId: "", soundcloudProfile: "", recent: ["/Volumes/STICK"],
   },
 };
 
@@ -91,6 +92,22 @@ const handlers: Record<string, (a: Record<string, unknown>) => unknown> = {
     new Promise((r) =>
       setTimeout(() => r({ app: String(a.path).endsWith(".nml") ? "traktor" : String(a.path).endsWith(".xml") ? "rekordbox" : "serato", found: 1240, matched: library.tracks.length, details: 12, cues: 31, favorites: 6, playlists: 4, ids: [] }), 900),
     ),
+  update_tracks: (a) => {
+    const list = library.tracks.filter((t) => (a.ids as string[]).includes(t.id));
+    for (const t of list) {
+      if (a.field === "skip" || a.field === "favorite" || a.field === "sample") (t as unknown as Record<string, unknown>)[a.field as string] = a.value;
+      else (t.proposed as unknown as Record<string, unknown>)[a.field as string] = a.value;
+    }
+    return list.map((t) => ({ ...t }));
+  },
+  suggest_cues_many: (a) => {
+    const list = library.tracks.filter((t) => (a.ids as string[]).includes(t.id));
+    for (const t of list) t.cues = [1, 2, 3].map((slot) => ({ slot, ms: slot * 30_000, loopEndMs: null, comment: "", color: 0 }));
+    return { tracks: list.map((t) => ({ ...t })), skipped: [] };
+  },
+  trash_tracks: (a) => ((library.tracks = library.tracks.filter((t) => !(a.ids as string[]).includes(t.id))), library),
+  restore_session: () => library,
+  discard_session: () => library,
   update_track: (a) => {
     const t = library.tracks.find((x) => x.id === a.id)!;
     t.proposed = a.proposed as Tags;

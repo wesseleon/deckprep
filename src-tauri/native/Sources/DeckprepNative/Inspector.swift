@@ -359,6 +359,27 @@ private extension View {
     }
 }
 
+/// Paste a SoundCloud track link: its cover and details for this file, no account needed.
+private final class LinkText: ObservableObject { @Published var value = "" }
+
+private struct SoundCloudSection: View {
+    @ObservedObject var m: InspectorModel
+    let busy: Bool
+    @StateObject private var link = LinkText()
+    private var ok: Bool { link.value.range(of: "soundcloud.com/", options: .caseInsensitive) != nil }
+    private func lookUp() { if ok && !busy { m.op("soundcloud", ["url": link.value.trimmingCharacters(in: .whitespacesAndNewlines)]) } }
+
+    var body: some View {
+        Section {
+            TextField("Track Link", text: $link.value, prompt: Text("soundcloud.com/artist/track"))
+                .onSubmit(lookUp)
+            Button("Look Up", action: lookUp)
+                .disabled(!ok || busy)
+                .help("Takes the track’s cover, title, artist, genre and year from its SoundCloud page")
+        } header: { Text("SoundCloud") }
+    }
+}
+
 private struct OneTrack: View {
     @ObservedObject var m: InspectorModel
     let t: IOne
@@ -435,6 +456,7 @@ private struct OneTrack: View {
                 field("comment", "Comment")
                 field("isrc", "ISRC")
             }
+            SoundCloudSection(m: m, busy: busy).id(t.id)
             if !t.candidates.isEmpty {
                 Section("Matches") {
                     ForEach(t.candidates, id: \.index) { c in

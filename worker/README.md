@@ -3,6 +3,9 @@
 A small Cloudflare Worker that lets Deckprep sign in to SoundCloud without shipping a
 client secret in the app. It keeps nothing: no database, no user data.
 
+It's optional. Registering the SoundCloud app it needs takes an Artist Pro subscription;
+without the Worker, Deckprep reads public sets and tracks from SoundCloud's pages.
+
 | Route | What it does |
 |---|---|
 | `GET /soundcloud/client` | The public client ID for the sign-in link |

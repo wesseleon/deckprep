@@ -46,6 +46,8 @@ pub struct Settings {
     pub online: bool,
     pub spotify_client_id: String,
     pub soundcloud_client_id: String,
+    /// The user's public SoundCloud profile, such as "https://soundcloud.com/name".
+    pub soundcloud_profile: String,
     pub recent: Vec<String>,
 }
 
@@ -79,6 +81,7 @@ impl Default for Settings {
             online: true,
             spotify_client_id: String::new(),
             soundcloud_client_id: String::new(),
+            soundcloud_profile: String::new(),
             recent: vec![],
         }
     }

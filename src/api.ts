@@ -45,7 +45,7 @@ export interface Analysis {
 }
 
 export interface QualityIssue {
-  kind: "fakeLossless" | "lowSource" | "clipping" | "mono" | "silentChannel" | "leadingSilence" | "trailingSilence" | "lowBitrate" | "highRate";
+  kind: "fakeLossless" | "lowSource" | "clipping" | "mono" | "silentChannel" | "leadingSilence" | "trailingSilence" | "lowBitrate" | "highRate" | "heAac";
   text: string;
 }
 
@@ -99,6 +99,9 @@ export interface TrackItem {
   /** A favourite: written as five stars and a "Favourites" playlist. */
   favorite: boolean;
   currentFavorite: boolean;
+  /** A sample (sound, loop, tool), kept apart from tracks; a "Samples" playlist on the stick. */
+  sample?: boolean;
+  currentSample?: boolean;
 }
 
 export interface CuePoint {
@@ -251,6 +254,14 @@ export interface LibraryView {
   hasExport: boolean;
   tracks: TrackItem[];
   playlists: Playlist[];
+  /** Unapplied work saved in an earlier run, to pick up or let go. */
+  restorable?: { savedAt: number; tracks: number; playlists: number } | null;
+}
+
+export interface CueBatch {
+  tracks: TrackItem[];
+  /** [track id, reason] for tracks left as they were. */
+  skipped: [string, string][];
 }
 
 export type OutputFormat = "keep" | "flac" | "wav" | "aiff" | "mp3";
@@ -296,6 +307,8 @@ export interface Settings {
   online: boolean;
   spotifyClientId: string;
   soundcloudClientId: string;
+  /** The user's public SoundCloud profile, such as "https://soundcloud.com/name". */
+  soundcloudProfile: string;
   recent: string[];
 }
 
@@ -326,6 +339,8 @@ export interface Report {
   playlists: number;
   engineTracks: number | null;
   errors: [string, string][];
+  /** Exported, with a step left out and why (e.g. tags that couldn't be written). */
+  notes: [string, string][];
   backup: string | null;
   destination: string;
 }
@@ -354,7 +369,11 @@ export const api = {
   updateTrack: (id: string, proposed: Tags, skip: boolean) => invoke<TrackItem>("update_track", { id, proposed, skip }),
   setCues: (id: string, cues: CuePoint[]) => invoke<TrackItem>("set_cues", { id, cues }),
   suggestCues: (id: string) => invoke<TrackItem>("suggest_cues", { id }),
-  updateTracks: (ids: string[], field: keyof Tags | "skip" | "favorite", value: unknown) => invoke<TrackItem[]>("update_tracks", { ids, field, value }),
+  suggestCuesMany: (ids: string[], replace: boolean) => invoke<CueBatch>("suggest_cues_many", { ids, replace }),
+  trashTracks: (ids: string[]) => invoke<LibraryView>("trash_tracks", { ids }),
+  restoreSession: () => invoke<LibraryView>("restore_session"),
+  discardSession: () => invoke<LibraryView>("discard_session"),
+  updateTracks: (ids: string[], field: keyof Tags | "skip" | "favorite" | "sample", value: unknown) => invoke<TrackItem[]>("update_tracks", { ids, field, value }),
   revertTrack: (id: string) => invoke<TrackItem>("revert_track", { id }),
   analyze: (ids: string[]) => invoke<void>("analyze_tracks", { ids }),
   lookup: (ids: string[]) => invoke<void>("lookup_tracks", { ids }),
@@ -372,6 +391,10 @@ export const api = {
   nativeImport: (state: unknown) => invoke<void>("native_import", { state }),
   clearArtwork: (id: string) => invoke<TrackItem>("clear_artwork", { id }),
   importPlaylist: (url: string) => invoke<Playlist>("import_playlist", { url }),
+  /** A SoundCloud track link for one file: its cover and details, applied. */
+  lookupSoundcloudTrack: (id: string, url: string) => invoke<TrackItem>("lookup_soundcloud_track", { id, url }),
+  /** Reads the profile in Settings → SoundCloud: sets become playlists, matching files take covers and details. */
+  soundcloudProfileLookup: () => invoke<SoundcloudSummary>("soundcloud_profile_lookup"),
   /** 400 columns of low, mid, high as base64; "" when the track has no 3-band waveform yet. */
   getWaveform: (id: string) => invoke<string>("get_waveform", { id }),
   /** rekordbox, Traktor and Serato libraries in their usual places. */
@@ -394,6 +417,7 @@ export const onProgress = (f: (p: Progress) => void): Promise<UnlistenFn> => lis
 export const onTracksUpdated = (f: (t: TrackItem[]) => void): Promise<UnlistenFn> => listen<TrackItem[]>("tracks-updated", (e) => f(e.payload));
 
 export const onSettingsChanged = (f: (s: SettingsView) => void): Promise<UnlistenFn> => listen<SettingsView>("settings-changed", (e) => f(e.payload));
+/** The library was read again: settings changed, or files were added, moved or deleted on its drive. */
 export const onLibraryChanged = (f: (l: LibraryView) => void): Promise<UnlistenFn> => listen<LibraryView>("library-changed", (e) => f(e.payload));
 export const onHelpTopic = (f: (topic: string) => void): Promise<UnlistenFn> => listen<string>("help-topic", (e) => f(e.payload));
 export const onSettingsPane = (f: (pane: string) => void): Promise<UnlistenFn> => listen<string>("settings-pane", (e) => f(e.payload));
@@ -447,3 +471,15 @@ export const ACCENTS = [
   { id: "graphite", name: "Graphite", color: "#8c8c8c" },
   { id: "deckprep", name: "Deckprep", color: "var(--brand-strong)" },
 ] as const;
+
+export interface SoundcloudSummary {
+  name: string;
+  sets: number;
+  /** Sets the AI found that the pages didn't list. */
+  aiSets: number;
+  songs: number;
+  matched: number;
+  playlists: Playlist[];
+  /** Why the AI couldn't help, if it couldn't. */
+  note: string;
+}

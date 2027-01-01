@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode, type CSSProperties, type MouseEvent } from "react";
 import type { LibraryView, Planner, Volume } from "../../api";
-import { folderTree, type Filter, type FolderNode } from "../../filters";
+import { folderTree, LIBRARY_VIEWS, SIDEBAR_HIDDEN_BY_DEFAULT, type Filter, type FolderNode, type LibraryViewKind } from "../../filters";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { popupMenu, revealLabel, type MenuEntry } from "../../contextMenu";
 import { Button, Icon, type IconName } from "../atoms";
@@ -12,7 +12,7 @@ interface Props {
   volumes: Volume[];
   library: LibraryView | null;
   filter: Filter;
-  counts: Record<"all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "quality", number>;
+  counts: Record<"all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "samples" | "quality", number>;
   onFilter: (f: Filter) => void;
   onOpen: (path: string) => void;
   onOpenFolder: () => void;
@@ -95,6 +95,25 @@ function FolderItem({ node, depth, filter, onFilter, open, toggle, root }: { nod
 const SOURCE_ICON: Record<string, IconName> = { spotify: "spotify", soundcloud: "cloud", deezer: "list", stick: "list", folder: "folder", gig: "gig", smart: "smart" };
 
 const COLLAPSED_KEY = "sidebar-collapsed";
+const HIDDEN_KEY = "sidebar-hidden";
+
+/** The library views the user left out of the sidebar, kept between launches. */
+export function useSidebarHidden() {
+  const [hidden, setHidden] = useState<Set<LibraryViewKind>>(() => {
+    const saved = localStorage.getItem(HIDDEN_KEY);
+    return new Set(saved ? JSON.parse(saved) : SIDEBAR_HIDDEN_BY_DEFAULT);
+  });
+  const flip = (k: LibraryViewKind) =>
+    setHidden((h) => {
+      const n = new Set(h);
+      n.has(k) ? n.delete(k) : n.add(k);
+      // All Tracks always stays.
+      n.delete("all");
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...n]));
+      return n;
+    });
+  return [hidden, flip] as const;
+}
 
 function useCollapsed() {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]")));
@@ -141,6 +160,18 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
   // A smart crate is also a playlist on the stick once applied: list it once, as the crate.
   const crateNames = new Set(planner?.crates.map((c) => c.name) ?? []);
   const playlists = library?.playlists.filter((p) => !(p.source === "stick" && crateNames.has(p.name))) ?? [];
+  const [hidden, flipHidden] = useSidebarHidden();
+  // Every view, shown or not: go to one, or pick which the sidebar lists.
+  const viewsMenu = (e: MouseEvent) =>
+    void popupMenu(
+      [
+        ...LIBRARY_VIEWS.filter((v) => hidden.has(v.kind)).map((v) => ({ text: `Show ${v.label}`, action: () => onFilter({ kind: v.kind }) })),
+        ...(LIBRARY_VIEWS.some((v) => hidden.has(v.kind)) ? (["-"] as const) : []),
+        { text: "In the Sidebar:", enabled: false, action: () => {} },
+        ...LIBRARY_VIEWS.filter((v) => v.kind !== "all").map((v) => ({ text: v.label, checked: !hidden.has(v.kind), action: () => flipHidden(v.kind) })),
+      ],
+      e.currentTarget,
+    ).catch(() => {});
   const newMenu = (entries: MenuEntry[]) => (e: MouseEvent) => void popupMenu(entries, e.currentTarget).catch(() => {});
   return (
     <nav className="sidebar" aria-label="Library">
@@ -157,17 +188,22 @@ export function Sidebar({ volumes, library, filter, counts, onFilter, onOpen, on
 
         {library && (
           <>
-            <Section {...sec("Tracks")}>
+            <Section {...sec("Tracks")} action={<Button variant="plain" icon="list" onClick={viewsMenu} title="Sidebar items" aria-label="Sidebar items" />}>
             <ul className="sidebar__list">
-              <Item icon="music" label="All Tracks" count={counts.all} active={is("all")} onClick={() => onFilter({ kind: "all" })} />
-              <Item icon="wave" label="Needs Processing" count={counts.process} active={is("process")} onClick={() => onFilter({ kind: "process" })} />
-              <Item icon="edit" label="Changes to Write" count={counts.pending} active={is("pending")} onClick={() => onFilter({ kind: "pending" })} />
-              <Item icon="check" label="Ready" count={counts.ready} active={is("ready")} onClick={() => onFilter({ kind: "ready" })} />
-              <Item icon="alert" label="Needs a Look" count={counts.problems} active={is("problems")} onClick={() => onFilter({ kind: "problems" })} />
-              <Item icon="duplicate" label="Duplicates" count={counts.duplicates} active={is("duplicates")} onClick={() => onFilter({ kind: "duplicates" })} />
-              <Item icon="seal" label="Quality Check" count={counts.quality} active={is("quality")} onClick={() => onFilter({ kind: "quality" })} />
-              <Item icon="heart" label="Favourites" count={counts.favorites} active={is("favorites")} onClick={() => onFilter({ kind: "favorites" })} />
-              <Item icon="chart" label="Stats" active={is("stats")} onClick={() => onFilter({ kind: "stats" })} />
+              {LIBRARY_VIEWS.filter((v) => !hidden.has(v.kind) || is(v.kind)).filter((v) => v.kind !== "samples" || counts.samples > 0 || is("samples")).map((v) => (
+                <Item
+                  key={v.kind}
+                  icon={v.icon}
+                  label={v.label}
+                  count={v.kind === "stats" ? undefined : counts[v.kind]}
+                  active={is(v.kind)}
+                  onClick={() => onFilter({ kind: v.kind })}
+                  menu={[
+                    { text: `Show ${v.label}`, action: () => onFilter({ kind: v.kind }) },
+                    ...(v.kind === "all" ? [] : (["-", { text: "Remove from Sidebar", action: () => flipHidden(v.kind) }] as MenuEntry[])),
+                  ]}
+                />
+              ))}
             </ul>
             </Section>
 

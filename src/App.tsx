@@ -22,6 +22,7 @@ const TASK: Record<string, string> = {
   lookup: "Finding info",
   playlist: "Matching playlist",
   ai: "Fixing names",
+  cues: "Suggesting hot cues",
 };
 
 const FILTER_TITLE: Record<string, string> = {
@@ -32,6 +33,7 @@ const FILTER_TITLE: Record<string, string> = {
   problems: "Needs a Look",
   duplicates: "Duplicates",
   favorites: "Favourites",
+  samples: "Samples",
   quality: "Quality Check",
   stats: "Stats",
   noGenre: "No Genre",
@@ -179,7 +181,20 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     setBusy(TASK.scan);
     setError(null);
     try {
-      const lib = await api.openLibrary(path);
+      let lib = await api.openLibrary(path);
+      // Unapplied work from an earlier run (the app quit or crashed before Apply).
+      if (lib.restorable) {
+        const r = lib.restorable;
+        const when = new Date(r.savedAt * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+        const what = [r.tracks && n(r.tracks, "track"), r.playlists && n(r.playlists, "playlist")].filter(Boolean).join(" and ");
+        const yes = await ask(`Changes to ${what} from ${when} weren’t applied yet. Pick them up, or start from what’s on ${lib.name}?`, {
+          title: "Pick up where you left off?",
+          kind: "info",
+          okLabel: "Pick Up Changes",
+          cancelLabel: "Start Fresh",
+        });
+        lib = yes ? await api.restoreSession() : await api.discardSession();
+      }
       setLibrary(lib);
       setSelected(new Set());
       const todo = lib.tracks.filter((t) => needOf(t) === "process").length;
@@ -334,13 +349,14 @@ export default function App({ platform = "linux" }: { platform?: string }) {
   const counts = useMemo(() => {
     const ts = library?.tracks ?? [];
     return {
-      all: ts.length,
+      all: ts.filter((t) => !t.sample).length,
+      samples: ts.filter((t) => t.sample).length,
       process: ts.filter((t) => needOf(t) === "process").length,
       pending: ts.filter((t) => needOf(t) === "pending").length,
       ready: ts.filter((t) => needOf(t) === "ready" && !t.skip).length,
       problems: ts.filter(hasProblem).length,
       duplicates: duplicates(ts).size,
-      favorites: ts.filter((t) => t.favorite).length,
+      favorites: ts.filter((t) => t.favorite && !t.sample).length,
       quality: ts.filter((t) => qualityIssues(t).length > 0).length,
     };
   }, [library]);
@@ -379,7 +395,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     run(TASK.ai, async () => replace(await api.aiNames(scope.map((t) => t.id))), { title: `Cleaned up ${n(scope.length, "name")}` });
   };
   const saveTrack = (t: TrackItem, proposed: Tags, skip: boolean) => api.updateTrack(t.id, proposed, skip).then((t) => replace([t]), (e) => toast("error", "Couldn’t save the change", { detail: String(e) }));
-  const bulk = (ids: string[], field: keyof Tags | "skip" | "favorite", value: unknown) => api.updateTracks(ids, field, value).then((ts) => {
+  const bulk = (ids: string[], field: keyof Tags | "skip" | "favorite" | "sample", value: unknown) => api.updateTracks(ids, field, value).then((ts) => {
       replace(ts);
       flashIds(ids);
       toast("success", `Changed ${n(ids.length, "track")}`);
@@ -421,6 +437,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     if (typeof f === "string") run("Loading cover", async () => replace([await api.setArtwork(id, f)]));
   };
   const artUrl = (id: string, url: string) => run("Loading cover", async () => replace([await api.setArtwork(id, url)]));
+  const soundcloudTrack = (id: string, url: string) => run("Looking up SoundCloud", async () => replace([await api.lookupSoundcloudTrack(id, url)]));
   const artData = (id: string, bytes: Uint8Array) => run("Loading cover", async () => replace([await api.setArtworkData(id, bytes)]));
   const setCues = (id: string, cues: CuePoint[]) => api.setCues(id, cues).then((t) => replace([t]), (e) => toast("error", "Couldn’t save the hot cue", { detail: String(e) }));
   const suggestCues = (id: string) =>
@@ -477,6 +494,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     const list = library.tracks.filter((x) => ids.includes(x.id));
     const many = list.length > 1 ? ` ${list.length} Tracks` : "";
     const skipped = list.every((x) => x.skip);
+    const samples = list.every((x) => x.sample);
     popupMenu([
       { text: "Play", action: () => player.play(t) },
       { text: revealLabel(platform), action: () => reveal(t.path) },
@@ -484,12 +502,16 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       { text: `Analyze${many}`, action: () => run(TASK.analyze, () => api.analyze(ids), { title: `Analyzed ${n(ids.length, "track")}`, detail: "Tempo, beat grid and key are ready to apply." }) },
       { text: `Find Info${many}`, action: () => run(TASK.lookup, () => api.lookup(ids), { title: `Looked up ${n(ids.length, "track")}`, detail: "Suggestions are shown in orange. Check them before you apply." }) },
       ...(list.length === 1 ? [{ text: "Choose Cover…", action: () => chooseArt(t.id) }] : []),
+      { text: `Suggest Hot Cues${many}`, action: () => suggestCuesFor(ids) },
       "-",
       { text: "Revert to Tags in File", enabled: list.some((x) => changedFields(x).length > 0 || !!x.proposedArt), action: () => list.forEach((x) => revert(x.id)) },
       { text: "Favourite", checked: list.every((x) => x.favorite), action: () => bulk(ids, "favorite", !list.every((x) => x.favorite)) },
       { text: "Leave Out When Applying", checked: skipped, action: () => bulk(ids, "skip", !skipped) },
+      { text: "Sample", checked: samples, action: () => bulk(ids, "sample", !samples) },
       "-",
       { text: list.length > 1 ? "Copy File Paths" : "Copy File Path", action: () => navigator.clipboard.writeText(list.map((x) => x.path).join("\n")) },
+      "-",
+      { text: platform === "windows" ? `Delete${many}…` : `Move${many || ""} to Trash…`, action: () => trash(list) },
       ...(planner?.sets.length ? (["-"] as const) : []),
       ...(planner?.sets ?? []).map((st) => ({
         text: `Add to “${st.name}”`,
@@ -502,6 +524,48 @@ export default function App({ platform = "linux" }: { platform?: string }) {
         },
       })),
     ]).catch(() => {});
+  };
+  /** Hot cues for many tracks at once; tracks with hot cues of their own can keep them. */
+  const suggestCuesFor = async (ids: string[]) => {
+    const have = library?.tracks.filter((x) => ids.includes(x.id) && x.cues.some((c) => c.slot > 0)).length ?? 0;
+    let again = false;
+    if (have > 0) {
+      again = await ask(`${n(have, "track")} of ${ids.length} already ${have === 1 ? "has" : "have"} hot cues. Replace those too? Memory cues always stay.`, {
+        title: "Suggest hot cues",
+        kind: "info",
+        okLabel: "Replace",
+        cancelLabel: "Keep Theirs",
+      });
+    }
+    await run(TASK.cues, async () => {
+      const r = await api.suggestCuesMany(ids, again);
+      replace(r.tracks);
+      flashIds(r.tracks.map((x) => x.id));
+      const failed = r.skipped.filter(([, why]) => !why.startsWith("Has hot cues"));
+      toast(r.tracks.length ? "success" : "info", `Hot cues for ${n(r.tracks.length, "track")}`, {
+        detail: failed.length ? `${n(failed.length, "track")} left as ${failed.length === 1 ? "it was" : "they were"}: ${failed[0][1]}` : "Check them in the inspector before you apply.",
+      });
+    });
+  };
+  /** Moves files to the Trash (the Recycle Bin on Windows), after asking. */
+  const trash = async (list: TrackItem[]) => {
+    const one = list.length === 1;
+    const bin = platform === "windows" ? "the Recycle Bin" : "the Trash";
+    const yes = await ask(`${one ? `“${list[0].fileName}”` : n(list.length, "file")} will be moved to ${bin}. You can put ${one ? "it" : "them"} back from there.`, {
+      title: one ? `Move “${list[0].proposed.title || list[0].fileName}” to ${bin}?` : `Move ${list.length} files to ${bin}?`,
+      kind: "warning",
+      okLabel: platform === "windows" ? "Delete" : "Move to Trash",
+      cancelLabel: "Cancel",
+    });
+    if (!yes) return;
+    try {
+      setLibrary(await api.trashTracks(list.map((x) => x.id)));
+      setSelected(new Set());
+      toast("info", `Moved ${n(list.length, "file")} to ${bin}`);
+    } catch (e) {
+      setLibrary(await api.getLibrary());
+      toast("error", "Some files weren’t moved", { detail: String(e) });
+    }
   };
   const removePlaylist = async (id: string) => {
     const name = library?.playlists.find((p) => p.id === id)?.name;
@@ -595,10 +659,11 @@ export default function App({ platform = "linux" }: { platform?: string }) {
     find: () => library && (native ? api.nativeToolbar({ focusSearch: true }) : document.querySelector<HTMLInputElement>(".toolbar input[type=search]")?.focus()),
     back: () => go(-1),
     forward: () => go(1),
+    show: (kind) => library && setFilter({ kind }),
   };
   useEffect(() => {
     if (platform !== "macos") return;
-    const call = (k: Exclude<keyof MenuActions, "help" | "view">) => () => actions.current?.[k]();
+    const call = (k: Exclude<keyof MenuActions, "help" | "view" | "show">) => () => actions.current?.[k]();
     installMacMenu({
       settings: call("settings"),
       openFolder: call("openFolder"),
@@ -614,6 +679,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
       inspector: call("inspector"),
       back: call("back"),
       forward: call("forward"),
+      show: (kind) => actions.current?.show(kind),
     }).catch(console.error);
   }, [platform]);
   // Ctrl+, and Ctrl+O on Windows and Linux.
@@ -869,6 +935,7 @@ export default function App({ platform = "linux" }: { platform?: string }) {
                 onChooseArt={chooseArt}
                 onArtData={artData}
                 onArtUrl={artUrl}
+                onSoundcloud={soundcloudTrack}
                 onClearArt={clearArt}
                 onReveal={reveal}
                 onCues={setCues}

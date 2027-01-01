@@ -170,8 +170,8 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
               <Row mark={<BrandMark brand="spotify" />} title="Spotify" detail={spotify ? "Playlists of any length." : "Public playlists up to 100 tracks work now. Add your own app for longer ones."}>
                 {spotify ? <Ready>Connected</Ready> : <Button onClick={() => api.openSettings("services")}>Add App…</Button>}
               </Row>
-              <Row mark={<BrandMark brand="soundcloud" />} title="SoundCloud" detail={soundcloud ? "Playlists and sets." : "Playlists need your own app from soundcloud.com/you/apps."}>
-                {soundcloud ? <Ready>Connected</Ready> : <Button onClick={() => api.openSettings("services")}>Add App…</Button>}
+              <Row mark={<BrandMark brand="soundcloud" />} title="SoundCloud" detail={soundcloud ? "Playlists and sets, private ones too." : "Public sets and tracks work now. Add your profile for its covers and playlists. An app, for private sets, needs SoundCloud Artist Pro."}>
+                {soundcloud || s?.soundcloudProfile ? <Ready>{soundcloud ? "Connected" : "Ready"}</Ready> : <Button onClick={() => api.openSettings("services")}>Add Profile…</Button>}
               </Row>
             </div>
             <p className="onboard__note">TIDAL, Qobuz and Apple Music playlists aren’t supported yet.</p>
@@ -263,7 +263,7 @@ export function Onboarding({ view, platform, onDone }: { view: SettingsView | nu
               <Row
                 mark={<BrandMark brand="spotify" />}
                 title="Playlists"
-                detail={["Deezer", spotify ? "Spotify" : "Spotify (up to 100 tracks)", soundcloud && "SoundCloud"].filter(Boolean).join(", ")}
+                detail={["Deezer", spotify ? "Spotify" : "Spotify (up to 100 tracks)", "SoundCloud"].filter(Boolean).join(", ")}
               />
               <Row
                 mark={<BrandMark brand={!aiReady ? undefined : prov?.id === "apple" ? "apple-ai" : prov?.brand} icon="sparkle" />}

@@ -1,3 +1,4 @@
+import { naturalCompare } from "../../text";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { formatDuration, keyLabel, needOf, type Settings, type Tags, type TrackItem } from "../../api";
 import { groupOf, hasProblem, type GroupBy } from "../../filters";
@@ -142,11 +143,11 @@ export function TrackTable({ tracks, selected, onSelect, onMenu, anchor, notatio
     out.sort((a, b) => {
       const x = value(a, sort.key);
       const y = value(b, sort.key);
-      const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" });
-      return c * sort.dir || a.stickPath.localeCompare(b.stickPath);
+      const c = typeof x === "number" && typeof y === "number" ? x - y : naturalCompare(String(x), String(y));
+      return c * sort.dir || naturalCompare(a.stickPath, b.stickPath);
     });
     // Grouped: sections in name order, the chosen sort inside each.
-    if (group !== "none") out.sort((a, b) => groupOf(a, group).localeCompare(groupOf(b, group), undefined, { numeric: true, sensitivity: "base" }));
+    if (group !== "none") out.sort((a, b) => naturalCompare(groupOf(a, group), groupOf(b, group)));
     return out;
   }, [tracks, sort, group]);
   /** Rows to draw: tracks, with a header before each section when grouped. */

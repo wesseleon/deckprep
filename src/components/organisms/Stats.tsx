@@ -367,4 +367,5 @@ export const ISSUE_NAMES: Record<string, string> = {
   leadingSilence: "Silence at the start",
   trailingSilence: "Silence at the end",
   highRate: "Sample rate too high",
+  heAac: "HE-AAC (players play its core only)",
 };

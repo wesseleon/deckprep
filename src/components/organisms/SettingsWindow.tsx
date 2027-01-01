@@ -109,6 +109,36 @@ function PrivacyPane({ view, set }: { view: SettingsView; set: <K extends keyof 
   );
 }
 
+/** Settings → SoundCloud: the user's profile, read from its public pages. */
+function SoundcloudProfile({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  const lookUp = () => {
+    setBusy(true);
+    setResult("");
+    api.soundcloudProfileLookup().then(
+      (r) => {
+        const line = `${n(r.sets, "set")}, ${n(r.songs, "song")}: ${n(r.matched, "file")} matched`;
+        setResult(line);
+        toast("success", `Looked up ${r.name}`, { detail: r.note ? `${line}. ${r.note}` : `${line}. Covers and details are ready to review.` });
+      },
+      (e) => toast("error", "Couldn’t look up SoundCloud", { detail: String(e) }),
+    ).finally(() => setBusy(false));
+  };
+  return (
+    <PrefGroup title="SoundCloud" footer="Reads your public sets and tracks from soundcloud.com, no account or app needed. With Claude set up under AI, it also searches for sets the pages leave out.">
+      <PrefRow title="Profile">
+        <TextField className="pref-field" value={value} placeholder="soundcloud.com/yourname" onChange={(e) => onChange(e.target.value.trim())} aria-label="SoundCloud profile link" />
+      </PrefRow>
+      <PrefRow title="Covers and playlists" description={result || "Your sets become playlists, and matching files take their covers and details."}>
+        <Button disabled={busy || !value} onClick={lookUp}>
+          {busy ? "Looking Up…" : "Look Up SoundCloud"}
+        </Button>
+      </PrefRow>
+    </PrefGroup>
+  );
+}
+
 export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; platform: string }) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [pane, setPane] = useState<Pane>(initialPane);
@@ -413,8 +443,9 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                   )}
                 </PrefRow>
               </PrefGroup>
+              <SoundcloudProfile value={s.soundcloudProfile ?? ""} onChange={(v) => set("soundcloudProfile", v)} />
               {view.soundcloudSignIn ? (
-                <PrefGroup title="SoundCloud" footer="Public playlists work without an account. Sign in for your private ones.">
+                <PrefGroup title="SoundCloud Account" footer="Public playlists work without an account. Sign in for your private ones.">
                   <PrefRow title="Account" description={has("soundcloudRefreshToken") ? "Signed in. The token is in your keychain." : "Opens SoundCloud in your browser."}>
                     {has("soundcloudRefreshToken") ? (
                       <Button onClick={() => api.setSecret("soundcloudRefreshToken", "")}>Sign Out</Button>
@@ -433,7 +464,7 @@ export function SettingsWindow({ initialPane, platform }: { initialPane: Pane; p
                   </PrefRow>
                 </PrefGroup>
               ) : (
-                <PrefGroup title="SoundCloud" footer="SoundCloud playlists need your own app from soundcloud.com/you/apps.">
+                <PrefGroup title="SoundCloud App" footer="Optional, for private playlists. SoundCloud lets only Artist Pro subscribers register an app at soundcloud.com/you/apps; public sets and tracks work without one.">
                   <PrefRow title="Client ID">
                     <TextField className="pref-field" value={s.soundcloudClientId} onChange={(e) => set("soundcloudClientId", e.target.value.trim())} aria-label="SoundCloud client ID" />
                   </PrefRow>

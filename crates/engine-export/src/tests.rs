@@ -102,3 +102,56 @@ fn inflate(blob: &[u8]) -> Vec<u8> {
     assert_eq!(out.len(), u32::from_be_bytes(blob[0..4].try_into().unwrap()) as usize);
     out
 }
+
+/// A locked leftover of a run that stopped halfway made SQLite open it
+/// read-only: "attempt to write a readonly database".
+#[test]
+fn a_locked_leftover_is_no_problem() {
+    let stick = std::env::temp_dir().join(format!("deckprep-engine-leftover-{}", std::process::id()));
+    let dir = database_dir(&stick);
+    std::fs::create_dir_all(&dir).unwrap();
+    let left = dir.join("m.db.deckprep-tmp");
+    std::fs::write(&left, b"").unwrap();
+    let mut perm = std::fs::metadata(&left).unwrap().permissions();
+    perm.set_readonly(true);
+    std::fs::set_permissions(&left, perm).unwrap();
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/chflags").arg("uchg").arg(&left).status().unwrap();
+    // What happened before: the leftover can't be removed, SQLite opens it read-only.
+    let _ = std::fs::remove_file(&left);
+    if left.exists() {
+        let old = rusqlite::Connection::open(&left).and_then(|db| db.execute_batch("CREATE TABLE a(x);"));
+        assert!(old.is_err());
+    }
+    let r = write(&stick, &cdj_export::pdb::Export::default(), 1_798_588_800);
+    assert!(r.is_ok(), "{r:?}");
+    let db = rusqlite::Connection::open(dir.join("m.db")).unwrap();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM Information", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+    assert!(!left.exists(), "the leftover is cleared");
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/chflags").args(["-R", "nouchg"]).arg(&stick).status();
+    let _ = std::fs::remove_dir_all(&stick);
+}
+
+/// Run by hand against a mounted FAT32 or exFAT disk image:
+/// DECKPREP_ENGINE_VOLUME=/Volumes/IMG cargo test -p engine-export on_a_volume -- --ignored --nocapture
+#[test]
+#[ignore]
+fn on_a_volume() {
+    let Ok(vol) = std::env::var("DECKPREP_ENGINE_VOLUME") else { return };
+    let vol = std::path::PathBuf::from(vol);
+    // What Deckprep used to do: build the database on the stick itself.
+    let direct = vol.join("direct-test.db");
+    let _ = std::fs::remove_file(&direct);
+    let old = rusqlite::Connection::open(&direct).and_then(|db| db.execute_batch(super::SCHEMA));
+    println!("building on the volume: {old:?}");
+    let _ = std::fs::remove_file(&direct);
+    let e = cdj_export::pdb::Export::default();
+    let r = write(&vol, &e, 1_798_588_800);
+    println!("write(): {r:?}");
+    assert!(r.is_ok());
+    let db = rusqlite::Connection::open(database_dir(&vol).join("m.db")).unwrap();
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM Information", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+}

@@ -381,8 +381,8 @@ let musicServices: [MusicService] = [
     .init(id: "spotify", name: "Spotify", detail: "Sign in for long and private playlists. Public ones up to 100 tracks work without.", signIn: "spotifyRefreshToken", signInAction: "connectSpotify"),
     .init(id: "deezer", name: "Deezer", detail: "Playlists, albums and matching. No account needed."),
     .init(id: "applemusic", name: "Apple Music", detail: "Matching and covers. No account needed."),
-    .init(id: "soundcloud", name: "SoundCloud", detail: "Playlists need your own SoundCloud app.", idKey: "soundcloudClientId", secret: "soundcloudClientSecret",
-          signup: "https://soundcloud.com/you/apps", steps: "Register an app on SoundCloud, then copy its Client ID and Client secret here."),
+    .init(id: "soundcloud", name: "SoundCloud", detail: "Public sets and tracks work without an app. Your own app is for private ones.", idKey: "soundcloudClientId", secret: "soundcloudClientSecret",
+          signup: "https://soundcloud.com/you/apps", steps: "SoundCloud lets only Artist Pro subscribers register an app. With one, register it, then copy its Client ID and Client secret here."),
     .init(id: "soundcloud", name: "SoundCloud", detail: "Public playlists work without an account. Sign in for your private ones.",
           signIn: "soundcloudRefreshToken", signInAction: "connectSoundCloud"),
     .init(id: "tidal", name: "TIDAL", detail: "Not supported yet.", available: false),
@@ -497,6 +497,18 @@ struct ServicesPane: View {
                 }
             } header: { Text("Music services") } footer: {
                 hint("Import a playlist with File → Import and a link from any connected service.")
+            }
+            Section {
+                TextField("Profile", text: m.str("soundcloudProfile"), prompt: Text("soundcloud.com/yourname"))
+                LabeledContent {
+                    Button("Look Up SoundCloud") { send("action", ["id": "soundcloudLookup"]) }
+                        .disabled(((m.s["soundcloudProfile"] as? String) ?? "").isEmpty)
+                } label: {
+                    Text("Covers and playlists")
+                    hint("Your sets become playlists, and matching files take their covers and details.")
+                }
+            } header: { Text("SoundCloud") } footer: {
+                hint("Reads your public sets and tracks from soundcloud.com, no account or app needed. With Claude set up under AI, it also searches for sets the pages leave out.")
             }
             Section {
                 Picker(selection: Binding(get: { String(format: "%g", (m.s["autoApplyScore"] as? NSNumber)?.doubleValue ?? 0.95) },

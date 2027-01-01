@@ -19,6 +19,8 @@ interface Props {
   onChooseArt: (id: string) => void;
   onArtData: (id: string, bytes: Uint8Array) => void;
   onArtUrl: (id: string, url: string) => void;
+  /** A SoundCloud track link: its cover and details for this file. */
+  onSoundcloud: (id: string, url: string) => void;
   onClearArt: (id: string) => void;
   onReveal: (path: string) => void;
   onCues: (id: string, cues: CuePoint[]) => void;
@@ -139,7 +141,36 @@ function useDraft(t: TrackItem) {
   return [draft, setDraft] as const;
 }
 
-function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onClearArt, onReveal, onCues, onSuggestCues, onFavorite, onCheck, loudnessMedian }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
+/** Paste a SoundCloud track link: its cover and details for this file, no account needed. */
+function SoundcloudLink({ t, busy, onLookUp }: { t: TrackItem; busy: boolean; onLookUp: (url: string) => void }) {
+  const [url, setUrl] = useState(() => t.candidates.find((c) => c.source === "soundcloud")?.url ?? "");
+  const ok = /soundcloud\.com\/./i.test(url);
+  return (
+    <FieldGroup
+      title="SoundCloud"
+      actions={
+        <Button variant="plain" disabled={!ok || busy} onClick={() => onLookUp(url)} title="Takes the track’s cover, title, artist, genre and year from its SoundCloud page">
+          Look Up
+        </Button>
+      }
+    >
+      <FormRows>
+        <FormRow label="Track Link">
+          <TextField
+            className="form-row__input"
+            placeholder="soundcloud.com/artist/track"
+            value={url}
+            onChange={(e) => setUrl(e.target.value.trim())}
+            onKeyDown={(e) => e.key === "Enter" && ok && !busy && onLookUp(url)}
+            aria-label="SoundCloud track link"
+          />
+        </FormRow>
+      </FormRows>
+    </FieldGroup>
+  );
+}
+
+function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt, onArtData, onArtUrl, onSoundcloud, onClearArt, onReveal, onCues, onSuggestCues, onFavorite, onCheck, loudnessMedian }: Omit<Props, "tracks" | "onBulk"> & { t: TrackItem }) {
   const pl = usePlayer();
   const playing = pl.track?.id === t.id && pl.playing;
   const [draft, setDraft] = useDraft(t);
@@ -296,6 +327,8 @@ function Single({ t, notation, busy, onSave, onRevert, onCandidate, onChooseArt,
           {text("isrc", "ISRC")}
         </FormRows>
       </FieldGroup>
+
+      <SoundcloudLink key={t.id} t={t} busy={busy} onLookUp={(url) => onSoundcloud(t.id, url)} />
 
       {t.candidates.length > 0 && (
         <FieldGroup title="Matches">
@@ -661,6 +694,9 @@ function NativeInspector(p: Props & { covered?: boolean; shown?: boolean }) {
           break;
         case "artUrl":
           if (e.id && e.url) q.onArtUrl(e.id, e.url);
+          break;
+        case "soundcloud":
+          if (e.id && e.url) q.onSoundcloud(e.id, e.url);
           break;
         case "play":
           // The button pauses and resumes the track it belongs to; another track starts fresh.

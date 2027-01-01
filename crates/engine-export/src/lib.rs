@@ -37,36 +37,102 @@ pub fn database_dir(stick: &Path) -> PathBuf {
 }
 
 /// Writes the Engine library for `export` (the Pioneer library just written to `stick`).
+///
+/// The database is built on the computer's own disk, copied to the stick
+/// under a new name and then moved into place. The old code built it on the
+/// stick as `m.db.deckprep-tmp`: when a run stopped halfway, that file stayed
+/// behind, and if it was locked (read-only), removing it failed unseen and
+/// SQLite quietly opened it read-only, so every write failed with "attempt to
+/// write a readonly database".
 pub fn write(stick: &Path, e: &pdb::Export, now_unix: i64) -> Result<Report, String> {
     let dir = database_dir(stick);
     std::fs::create_dir_all(&dir).map_err(|err| format!("Couldn't make {}: {err}", dir.display()))?;
     let db_path = dir.join("m.db");
-    let tmp = dir.join("m.db.deckprep-tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut report = Report::default();
-    {
-        let mut db = Connection::open(&tmp).map_err(|err| err.to_string())?;
-        create(&db)?;
-        let uuid = uuid::Uuid::new_v4().to_string();
-        db.execute(
-            "INSERT INTO Information (uuid, schemaVersionMajor, schemaVersionMinor, schemaVersionPatch, currentPlayedIndiciator, lastRekordBoxLibraryImportReadCounter) VALUES (?1, ?2, ?3, ?4, ?5, 0)",
-            params![uuid, SCHEMA_VERSION.0, SCHEMA_VERSION.1, SCHEMA_VERSION.2, now_unix],
-        )
-        .map_err(|err| err.to_string())?;
-        let tx = db.transaction().map_err(|err| err.to_string())?;
-        let ids = tracks(&tx, stick, e, now_unix)?;
-        report.tracks = ids.len();
-        report.playlists = playlists(&tx, e, &ids, &uuid, now_unix)?;
-        tx.commit().map_err(|err| err.to_string())?;
-    }
+    clear_leftovers(&dir);
+    let tmp = dir.join(format!("m.db.deckprep-tmp-{}", uuid::Uuid::new_v4().simple()));
+    let local_dir = std::env::temp_dir().join(format!("deckprep-engine-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&local_dir).map_err(|err| err.to_string())?;
+    let local = local_dir.join("m.db");
+    let built = build(&local, stick, e, now_unix);
+    let copied = built.and_then(|report| {
+        std::fs::copy(&local, &tmp).map_err(|err| format!("Couldn't copy the Engine library to the stick: {err}"))?;
+        Ok(report)
+    });
+    let _ = std::fs::remove_dir_all(&local_dir);
+    let mut report = copied.inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
     // Keep a library Engine DJ (or another tool) made: move it aside once.
     if db_path.exists() && !dir.join(MARK).exists() {
         let aside = dir.join(format!("m.db.before-deckprep-{now_unix}"));
+        unlock(&db_path);
         std::fs::rename(&db_path, &aside).map_err(|err| err.to_string())?;
         report.backup = Some(aside);
     }
-    std::fs::rename(&tmp, &db_path).map_err(|err| err.to_string())?;
+    // A journal next to the old m.db would be applied to the new one.
+    for stale in ["m.db-journal", "m.db-wal", "m.db-shm"] {
+        let p = dir.join(stale);
+        if p.exists() {
+            unlock(&p);
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    unlock(&db_path);
+    std::fs::rename(&tmp, &db_path).map_err(|err| format!("Couldn't put the Engine library in place: {err}"))?;
     std::fs::write(dir.join(MARK), "This Engine library was written by Deckprep.\n").map_err(|err| err.to_string())?;
+    Ok(report)
+}
+
+/// Makes a file writable and removable again: clears read-only permissions
+/// and, on macOS, the locked flag (which FAT's read-only attribute shows as).
+fn unlock(path: &Path) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perm = meta.permissions();
+        if perm.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perm.set_readonly(false);
+            let _ = std::fs::set_permissions(path, perm);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if path.exists() {
+        let _ = std::process::Command::new("/usr/bin/chflags").arg("nouchg").arg(path).status();
+    }
+}
+
+/// Removes temporary files of earlier runs that stopped halfway.
+fn clear_leftovers(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        if entry.file_name().to_string_lossy().starts_with("m.db.deckprep-tmp") {
+            let p = entry.path();
+            if std::fs::remove_file(&p).is_err() {
+                unlock(&p);
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+/// Builds the whole database at `path`.
+fn build(path: &Path, stick: &Path, e: &pdb::Export, now_unix: i64) -> Result<Report, String> {
+    let mut report = Report::default();
+    let mut db = Connection::open(path).map_err(|err| err.to_string())?;
+    create(&db)?;
+    let uuid = uuid::Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO Information (uuid, schemaVersionMajor, schemaVersionMinor, schemaVersionPatch, currentPlayedIndiciator, lastRekordBoxLibraryImportReadCounter) VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+        params![uuid, SCHEMA_VERSION.0, SCHEMA_VERSION.1, SCHEMA_VERSION.2, now_unix],
+    )
+    .map_err(|err| err.to_string())?;
+    let tx = db.transaction().map_err(|err| err.to_string())?;
+    let ids = tracks(&tx, stick, e, now_unix)?;
+    report.tracks = ids.len();
+    report.playlists = playlists(&tx, e, &ids, &uuid, now_unix)?;
+    tx.commit().map_err(|err| err.to_string())?;
+    // One file, nothing left in a journal.
+    db.execute_batch("PRAGMA journal_mode = DELETE;").map_err(|err| err.to_string())?;
+    db.close().map_err(|(_, err)| err.to_string())?;
     Ok(report)
 }
 

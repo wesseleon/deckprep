@@ -5,8 +5,13 @@
 //! Gemini, Mistral, Ollama, LM Studio and any other OpenAI-compatible server
 //! go through the chat completions API. Nothing is sent unless the user sets
 //! one up and asks for it.
+//!
+//! For SoundCloud it also finds a profile's sets: SoundCloud's pages list
+//! only a few of them, so Claude looks the rest up with web search, limited
+//! to soundcloud.com. Other providers have no web access here, so the
+//! lookup uses only the sets the pages list.
 
-use anthropic::types::messages::{EffortLevel, MessageCreateParams, MessageParam, OutputConfig};
+use anthropic::types::messages::{EffortLevel, MessageCreateParams, MessageParam, OutputConfig, WebSearchTool20260318};
 use anthropic::Client;
 
 pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
@@ -211,6 +216,36 @@ pub async fn guess_names(api_key: &str, model: &str, items: &[Item]) -> Result<V
         }
     }
     Ok(out)
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct SetLinks {
+    /// Links such as "https://soundcloud.com/name/sets/set-name".
+    pub sets: Vec<String>,
+}
+
+/// The public sets (playlists and albums) of a SoundCloud profile, looked up by Claude
+/// with web search on soundcloud.com. Other providers can't search the web here: none.
+pub async fn soundcloud_sets(p: &Provider, profile: &str, known: &[String]) -> Result<Vec<String>, String> {
+    if !(p.kind == "claude" || p.kind.is_empty()) {
+        return Ok(vec![]);
+    }
+    if p.api_key.trim().is_empty() {
+        return Err("Add an Anthropic API key in Settings → AI to use this".into());
+    }
+    let client = Client::new(p.api_key.trim()).map_err(|e| e.to_string())?;
+    let text = format!(
+        "List the public sets (playlists and albums) of the SoundCloud profile {profile}. \
+Search soundcloud.com for them. Only include links of the form {profile}/sets/<name> that belong to this profile; \
+leave out anything you can't find a page for. These are already known: {}.",
+        if known.is_empty() { "none".to_string() } else { known.join(", ") }
+    );
+    let model = if p.model.is_empty() { DEFAULT_MODEL } else { p.model.as_str() };
+    let params = MessageCreateParams::new(model, [MessageParam::user(text)], 16000)
+        .output_config(OutputConfig::new().effort(EffortLevel::Low))
+        .add_tool(WebSearchTool20260318::new().allowed_domains(vec!["soundcloud.com".to_string()]).max_uses(5));
+    let reply = client.messages().parse::<SetLinks>(params).await.map_err(|e| e.to_string())?;
+    reply.parsed_output.map(|l| l.sets).map_err(|e| format!("Claude didn't return sets: {e}"))
 }
 
 #[cfg(test)]

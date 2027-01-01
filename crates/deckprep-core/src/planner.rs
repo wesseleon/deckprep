@@ -175,6 +175,9 @@ pub fn load_for(cache: &Path, root: &Path) -> Planner {
 
 /// Does a track pass a smart crate's filter? `added_days_ago` is the file's age.
 pub fn matches(c: &SmartCrate, t: &TrackItem, added_days_ago: Option<u32>) -> bool {
+    if t.sample {
+        return false;
+    }
     let p = &t.proposed;
     if !c.genres.is_empty() && !c.genres.iter().any(|g| g.eq_ignore_ascii_case(p.genre.trim())) {
         return false;

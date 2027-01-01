@@ -109,9 +109,28 @@ fn round_bpm(bpm: f64) -> f64 {
 pub fn analyze(path: &Path, cache: &Path, opts: Options) -> Result<Analysis, String> {
     // Decode at the full rate for the quality checks (they need the highs up to 22 kHz),
     // then halve it for tempo and key, which work at 22 050 Hz.
-    let full = beatgrid::decode::decode_file(path, FULL_RATE).map_err(|e| format!("Couldn't decode: {}", e.0))?;
+    let full = match beatgrid::decode::decode_file(path, FULL_RATE) {
+        Ok(t) => t,
+        // HE-AAC and files whose name says another format: Deckprep's own decoder.
+        Err(_) => {
+            let pcm = crate::decode::decode(path).map_err(|e| format!("Couldn't decode: {e}"))?;
+            let pcm = crate::convert::resample(pcm, FULL_RATE as u32).map_err(|e| format!("Couldn't decode: {e}"))?;
+            let (mut l, mut r) = (Vec::with_capacity(pcm.frames()), Vec::with_capacity(pcm.frames()));
+            for f in pcm.samples.chunks_exact(pcm.channels) {
+                l.push(f[0]);
+                r.push(if pcm.channels > 1 { f[1] } else { f[0] });
+            }
+            beatgrid::track::Track::new(l, r, FULL_RATE)
+        }
+    };
     let lossless = crate::tags::read(path).map(|r| r.info.lossless).unwrap_or(false);
-    let q = crate::quality::check(&full.left, &full.right, full.sample_rate, lossless);
+    let mut q = crate::quality::check(&full.left, &full.right, full.sample_rate, lossless);
+    if crate::decode::is_he_aac(path) {
+        q.issues.push(crate::quality::Issue {
+            kind: "heAac".into(),
+            text: "HE-AAC: players decode only its AAC-LC core, so it sounds dull on them. Convert it (Settings, Output) to play it in full.".into(),
+        });
+    }
     let beatgrid::track::Track { left, right, .. } = full;
     let track = beatgrid::track::Track::new(halve(left), halve(right), beatgrid::analysis::RATE);
     let range = beatgrid::TempoRange { min: opts.min_bpm, max: opts.max_bpm };

@@ -88,7 +88,7 @@ pub fn plan_chapters(state: State<AppState>, mut chapters: Vec<Chapter>, from: O
     let pool: Vec<Pick> = lib
         .tracks
         .iter()
-        .filter(|t| from.as_ref().map_or(true, |ids| ids.contains(&t.id)))
+        .filter(|t| !t.sample && from.as_ref().map_or(true, |ids| ids.contains(&t.id)))
         .filter_map(Pick::of)
         .collect();
     planner::plan(&pool, &mut chapters);

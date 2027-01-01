@@ -128,8 +128,8 @@ private struct ImportView: View {
 
     @ViewBuilder private var playlist: some View {
         VStack(alignment: .leading, spacing: 8) {
-            note("Paste a Spotify or Deezer playlist link, or a SoundCloud track link. Tracks are matched to your files, which then get the playlist’s titles, artists and covers to review.")
-            note("For a SoundCloud playlist, or a tracklist from anywhere, select the track list on the page, copy it and paste it here. Deckprep finds the files and makes the playlist; their tags stay as they are.")
+            note("Paste a Spotify, Deezer or SoundCloud playlist link, or a SoundCloud track link. Tracks are matched to your files, which then get the playlist’s titles, artists and covers to review. Public SoundCloud sets need no account or app.")
+            note("For a tracklist from anywhere, select the track list on the page, copy it and paste it here. Deckprep finds the files and makes the playlist; their tags stay as they are.")
         }
         // verbatim: a plain grey placeholder, not a link.
         TextField(text: $m.text, prompt: Text(verbatim: "https://open.spotify.com/playlist/… or a pasted tracklist"), axis: .vertical) {

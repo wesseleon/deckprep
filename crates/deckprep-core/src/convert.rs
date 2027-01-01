@@ -9,12 +9,6 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::{Condvar, Mutex};
 
-use symphonia::core::audio::GenericAudioBufferRef;
-use symphonia::core::codecs::audio::AudioDecoderOptions;
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
 
 use crate::model::AudioInfo;
 
@@ -147,74 +141,14 @@ pub fn plan(info: &AudioInfo, opts: &Options) -> Option<Target> {
     }
 }
 
-/// Decoded audio, interleaved, in -1..1.
-pub struct Pcm {
-    pub channels: usize,
-    pub rate: u32,
-    pub bits: u16,
-    pub samples: Vec<f32>,
-}
-
-impl Pcm {
-    pub fn frames(&self) -> usize {
-        self.samples.len() / self.channels.max(1)
-    }
-}
+pub use crate::decode::{decode, Pcm};
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// Decodes a whole file at its own rate (stereo at most).
-pub fn decode(path: &Path) -> Result<Pcm, String> {
-    let mss = MediaSourceStream::new(Box::new(File::open(path).map_err(err)?), Default::default());
-    let mut format = symphonia::default::get_probe()
-        .probe(&Hint::new(), mss, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|e| format!("Can't read the audio: {e}"))?;
-    let track = format.default_track(TrackType::Audio).ok_or("No audio in the file")?;
-    let id = track.id;
-    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("No audio in the file")?.clone();
-    let rate = params.sample_rate.ok_or("Unknown sample rate")?;
-    let bits = params.bits_per_sample.map(|b| b as u16).unwrap_or(16);
-    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default()).map_err(err)?;
-    let mut out = Vec::new();
-    let mut channels = 0usize;
-    let mut buf: Vec<f32> = Vec::new();
-    loop {
-        let packet = match format.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => break,
-            Err(e) => return Err(err(e)),
-        };
-        if packet.track_id != id {
-            continue;
-        }
-        let decoded: GenericAudioBufferRef = match decoder.decode(&packet) {
-            Ok(b) => b,
-            Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
-            Err(e) => return Err(err(e)),
-        };
-        let ch = decoded.num_planes().max(1);
-        if channels == 0 {
-            channels = ch.min(2);
-        }
-        buf.resize(decoded.samples_interleaved(), 0.0);
-        decoded.copy_to_slice_interleaved(&mut buf);
-        for f in buf.chunks_exact(ch) {
-            out.push(f[0]);
-            if channels == 2 {
-                out.push(if ch > 1 { f[1] } else { f[0] });
-            }
-        }
-    }
-    if out.is_empty() {
-        return Err("The file holds no audio".into());
-    }
-    Ok(Pcm { channels: channels.max(1), rate, bits, samples: out })
-}
-
 /// High-quality sample rate conversion.
-fn resample(pcm: Pcm, to: u32) -> Result<Pcm, String> {
+pub fn resample(pcm: Pcm, to: u32) -> Result<Pcm, String> {
     use rubato::audioadapter_buffers::direct::InterleavedSlice;
     use rubato::{Fft, FixedSync, Resampler};
     if pcm.rate == to {

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Issue {
-    /// "fakeLossless", "lowSource", "clipping", "mono", "silentChannel", "leadingSilence", "trailingSilence".
+    /// "fakeLossless", "lowSource", "clipping", "mono", "silentChannel", "leadingSilence", "trailingSilence", "heAac".
     pub kind: String,
     pub text: String,
 }

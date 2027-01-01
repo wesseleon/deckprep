@@ -1,3 +1,4 @@
+import { naturalCompare } from "../../text";
 // The icon view (covers), as in Finder, and the player and path bars.
 // The list view is TrackTable.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
@@ -96,7 +97,7 @@ export function TrackGrid(p: ViewProps) {
 }
 
 function sortByTitle(ts: TrackItem[]) {
-  return [...ts].sort((a, b) => (a.proposed.title || a.fileName).localeCompare(b.proposed.title || b.fileName, undefined, { numeric: true, sensitivity: "base" }));
+  return [...ts].sort((a, b) => naturalCompare(a.proposed.title || a.fileName, b.proposed.title || b.fileName));
 }
 
 /** Now playing, at the foot of the window. */

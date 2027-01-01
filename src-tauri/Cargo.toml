@@ -38,5 +38,7 @@ cdj-export = { path = "../crates/cdj-export" }
 rayon = "1"
 dirs = "6"
 base64 = "0.22"
+trash = "5"
+notify = "9"
 
 

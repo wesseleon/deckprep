@@ -3,8 +3,10 @@
 //! * Deezer and iTunes: search by artist and title, no key needed.
 //! * Spotify playlists: the official Web API with your own client id and
 //!   secret, or, without them, the first 100 tracks of the public embed page.
-//! * SoundCloud playlists: the official API with your own app's client id
-//!   and secret.
+//! * SoundCloud: signed in, or the official API with your own app's client
+//!   id and secret (SoundCloud now lets only Artist Pro subscribers register
+//!   an app). Without either, tracks and sets come from their public pages
+//!   (see `soundcloud`), and a single track from SoundCloud's embed info.
 
 use crate::matching;
 use crate::model::{Candidate, Playlist, RemoteTrack, Tags, TrackItem};
@@ -413,7 +415,7 @@ async fn spotify_embed(c: &reqwest::Client, kind: &str, id: &str) -> Result<(Str
 }
 
 /// Signed in: your account (private playlists too). Your own API app: its app token.
-/// Neither: Deckprep's helper, for public links.
+/// Neither: Deckprep's helper for public links if it is set up, else the public pages.
 async fn soundcloud(c: &reqwest::Client, link: &str, creds: &Credentials) -> Result<(String, Vec<RemoteTrack>), String> {
     let v = if !creds.soundcloud_access_token.is_empty() {
         soundcloud_resolve(c, link, &creds.soundcloud_access_token).await?
@@ -430,10 +432,13 @@ async fn soundcloud(c: &reqwest::Client, link: &str, creds: &Credentials) -> Res
         soundcloud_resolve(c, link, &token).await?
     } else if crate::connect::soundcloud_ready() {
         crate::connect::soundcloud_public(link).await?
-    } else if soundcloud_is_track(link) {
-        return soundcloud_oembed(c, link).await;
     } else {
-        return Err("SoundCloud doesn’t let apps read playlists without its approval. Open the playlist on soundcloud.com, select the track list, copy it and paste it here instead.".into());
+        return match crate::soundcloud::link(c, link).await {
+            Ok(found) => Ok(found),
+            Err(e) if soundcloud_is_track(link) => soundcloud_oembed(c, link).await.map_err(|_| e),
+            Err(e) if e.contains("can’t find") => Err(e),
+            Err(_) => Err("SoundCloud doesn’t let apps read playlists without its approval. Open the playlist on soundcloud.com, select the track list, copy it and paste it here instead.".into()),
+        };
     };
     soundcloud_list(&v)
 }
@@ -586,7 +591,7 @@ async fn soundcloud_resolve(c: &reqwest::Client, link: &str, token: &str) -> Res
     Ok(v)
 }
 
-fn soundcloud_list(v: &Value) -> Result<(String, Vec<RemoteTrack>), String> {
+pub(crate) fn soundcloud_list(v: &Value) -> Result<(String, Vec<RemoteTrack>), String> {
     let name = s(&v, &["title"]);
     let list = if v["kind"] == "track" { vec![v.clone()] } else { v["tracks"].as_array().cloned().unwrap_or_default() };
     let tracks = list

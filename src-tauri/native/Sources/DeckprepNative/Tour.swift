@@ -186,7 +186,6 @@ struct TourView: View {
     private var ready: some View {
         let online = (m.s["online"] as? Bool) ?? false
         let spotify = m.has("spotifyClientSecret") && !((m.s["spotifyClientId"] as? String) ?? "").isEmpty
-        let soundcloud = m.has("soundcloudClientSecret") && !((m.s["soundcloudClientId"] as? String) ?? "").isEmpty
         return VStack(spacing: 0) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 64))
@@ -203,7 +202,7 @@ struct TourView: View {
             Form {
                 Section {
                     LabeledContent("Online lookups", value: online ? "Deezer and Apple Music" : "Off")
-                    LabeledContent("Playlists", value: (["Deezer", spotify ? "Spotify" : "Spotify (up to 100 tracks)"] + (soundcloud ? ["SoundCloud"] : [])).joined(separator: ", "))
+                    LabeledContent("Playlists", value: ["Deezer", spotify ? "Spotify" : "Spotify (up to 100 tracks)", "SoundCloud"].joined(separator: ", "))
                     LabeledContent("Fix Names", value: aiReady ? (aiProvider?.name ?? "") : "Not set up")
                 } footer: {
                     hint("You can change all of this in Settings (⌘,).")

@@ -1,3 +1,4 @@
+import { LIBRARY_VIEWS, type LibraryViewKind } from "./filters";
 // The macOS menu bar. Windows and Linux apps of this kind keep their
 // commands in the window, so they get no menu bar.
 import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
@@ -32,6 +33,8 @@ export interface MenuActions {
   inspector: () => void;
   back: () => void;
   forward: () => void;
+  /** Goes to a library view (All Tracks, Duplicates, …), listed in the sidebar or not. */
+  show: (kind: LibraryViewKind) => void;
 }
 
 export async function installMacMenu(a: MenuActions) {
@@ -92,6 +95,8 @@ export async function installMacMenu(a: MenuActions) {
       await item("as List", () => a.view("list"), "CmdOrCtrl+2"),
       await sep(),
       await item("Show or Hide Inspector", a.inspector, "Alt+CmdOrCtrl+I"),
+      await sep(),
+      ...(await Promise.all(LIBRARY_VIEWS.map((v) => item(v.label, () => a.show(v.kind))))),
       await sep(),
       await item("Back", a.back, "CmdOrCtrl+["),
       await item("Forward", a.forward, "CmdOrCtrl+]"),

@@ -74,6 +74,18 @@ export function ApplyDialog({ library, planner, settings, progress, report, erro
             </ul>
           </div>
         )}
+        {report.notes?.length > 0 && (
+          <div className="notice">
+            <p>On the stick, with a step left out:</p>
+            <ul className="summary">
+              {report.notes.map(([id, note]) => (
+                <li key={id}>
+                  <strong>{id}</strong>: {note}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <p className="settings__note">Eject the stick before you unplug it.</p>
       </Dialog>
     );

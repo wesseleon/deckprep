@@ -19,4 +19,9 @@ pub mod metadata;
 pub mod model;
 pub mod quality;
 pub mod scan;
+pub mod session;
+pub mod soundcloud;
 pub mod tags;
+pub mod decode;
+#[cfg(test)]
+mod testutil;

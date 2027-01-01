@@ -1,7 +1,8 @@
+import { naturalCompare } from "./text";
 import { needOf, type LibraryView, type TrackItem } from "./api";
 import { qualityIssues } from "./quality";
 
-export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "quality" | "stats" | "noGenre" | "noCover" } | { kind: "playlist" | "set" | "gig" | "crate"; id: string } | { kind: "folder"; path: string };
+export type Filter = { kind: "all" | "process" | "pending" | "ready" | "problems" | "duplicates" | "favorites" | "samples" | "quality" | "stats" | "noGenre" | "noCover" } | { kind: "playlist" | "set" | "gig" | "crate"; id: string } | { kind: "folder"; path: string };
 
 /** A track's folder, as "A/B" with forward slashes and no leading slash. */
 export const folderOf = (t: TrackItem) => t.folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -65,7 +66,9 @@ export function duplicates(tracks: TrackItem[]): Map<string, string> {
 export function matches(t: TrackItem, f: Filter, lib: LibraryView): boolean {
   switch (f.kind) {
     case "all":
-      return true;
+      return !t.sample;
+    case "samples":
+      return !!t.sample;
     case "process":
       return needOf(t) === "process";
     case "pending":
@@ -81,7 +84,7 @@ export function matches(t: TrackItem, f: Filter, lib: LibraryView): boolean {
     case "noCover":
       return !t.proposedArt && !t.currentArt;
     case "favorites":
-      return t.favorite;
+      return t.favorite && !t.sample;
     case "quality":
       return qualityIssues(t).length > 0;
     case "stats":
@@ -158,7 +161,7 @@ export function grouped(tracks: TrackItem[], g: GroupBy): { name: string; tracks
     const k = groupOf(t, g);
     by.set(k, [...(by.get(k) ?? []), t]);
   }
-  return [...by.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })).map(([name, tracks]) => ({ name, tracks }));
+  return [...by.entries()].sort(([a], [b]) => naturalCompare(a, b)).map(([name, tracks]) => ({ name, tracks }));
 }
 
 /** The folder tree under the library, for the sidebar and column view. */
@@ -187,10 +190,29 @@ export function folderTree(tracks: TrackItem[]): FolderNode[] {
     }
   }
   const sort = (n: FolderNode) => {
-    n.children.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+    n.children.sort((a, b) => naturalCompare(a.name, b.name));
     n.children.forEach(sort);
   };
   sort(root);
   // A stick keeps its music under Contents: show what's inside it.
   return root.children.length === 1 && /^contents$/i.test(root.children[0].name) ? root.children[0].children : root.children;
 }
+
+/** The library views the sidebar's Tracks section can list, in order. */
+export const LIBRARY_VIEWS = [
+  { kind: "all", label: "All Tracks", icon: "music" },
+  { kind: "process", label: "Needs Processing", icon: "wave" },
+  { kind: "pending", label: "Changes to Write", icon: "edit" },
+  { kind: "ready", label: "Ready", icon: "check" },
+  { kind: "problems", label: "Needs a Look", icon: "alert" },
+  { kind: "duplicates", label: "Duplicates", icon: "duplicate" },
+  { kind: "quality", label: "Quality Check", icon: "seal" },
+  { kind: "favorites", label: "Favourites", icon: "heart" },
+  { kind: "samples", label: "Samples", icon: "volume" },
+  { kind: "stats", label: "Stats", icon: "chart" },
+] as const;
+
+export type LibraryViewKind = (typeof LIBRARY_VIEWS)[number]["kind"];
+
+/** Left out of the sidebar until the user adds them; the Tracks menu (and the View menu on macOS) still has them. */
+export const SIDEBAR_HIDDEN_BY_DEFAULT: LibraryViewKind[] = ["ready", "duplicates", "stats"];

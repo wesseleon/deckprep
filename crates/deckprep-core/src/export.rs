@@ -60,6 +60,8 @@ pub const DEFAULT_FOLDER_PATTERN: &str = "{genre}/{artist}";
 /// {genre} {label} {remixer} {year} {track} {bpm} {key}. Separators around an empty field go too,
 /// so "{artist} - {title} [{key}]" with no key gives "Artist - Title".
 pub fn render_pattern(pattern: &str, t: &crate::model::Tags) -> String {
+    let pattern = normalize_pattern(pattern);
+    let pattern = pattern.as_str();
     let num = |n: Option<u32>, w: usize| n.filter(|n| *n > 0).map(|n| format!("{n:0w$}")).unwrap_or_default();
     let field = |name: &str| -> String {
         match name {
@@ -108,6 +110,33 @@ pub fn render_pattern(pattern: &str, t: &crate::model::Tags) -> String {
     parts.join("/")
 }
 
+/// Reads the placeholder styles of other taggers as Deckprep's: "%artist%",
+/// "%{artist}", "${artist}", and a field left open ("%{artist" at the end),
+/// so none of them ends up in a file name as typed.
+pub fn normalize_pattern(pattern: &str) -> String {
+    let braced = regex::Regex::new(r"[%$]?\{\s*([A-Za-z]+)\s*(?:\}|$)").unwrap();
+    let percent = regex::Regex::new(r"%([A-Za-z]+)%").unwrap();
+    let out = braced.replace_all(pattern, "{$1}");
+    let out = percent.replace_all(&out, "{$1}");
+    // A brace that opens no field name.
+    let stray = regex::Regex::new(r"\{[^A-Za-z}]*(\}|$)|[%$]\{").unwrap();
+    stray.replace_all(&out, "").to_string()
+}
+
+/// Field names a pattern can use, in the case they're written.
+pub const PATTERN_FIELDS: [&str; 11] = ["artist", "title", "album", "albumArtist", "genre", "label", "remixer", "year", "track", "bpm", "key"];
+
+/// What's wrong with a naming pattern, if anything: fields it doesn't know.
+pub fn check_pattern(pattern: &str) -> Result<(), String> {
+    let field = regex::Regex::new(r"\{([^}]*)\}").unwrap();
+    let unknown: Vec<String> = field
+        .captures_iter(&normalize_pattern(pattern))
+        .map(|c| c[1].to_string())
+        .filter(|f| !PATTERN_FIELDS.iter().any(|k| k.eq_ignore_ascii_case(f)))
+        .collect();
+    if unknown.is_empty() { Ok(()) } else { Err(format!("Unknown fields: {}", unknown.join(", "))) }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Options {
@@ -140,6 +169,9 @@ pub struct Report {
     /// Tracks in the Engine DJ library, when one was written.
     pub engine_tracks: Option<usize>,
     pub errors: Vec<(String, String)>,
+    /// Tracks that were exported, with a step left out and why (tags that
+    /// couldn't be written, for one).
+    pub notes: Vec<(String, String)>,
     pub backup: Option<String>,
     pub destination: String,
 }
@@ -253,6 +285,77 @@ struct Prepared {
     converted: bool,
     duration: f64,
     bpm: f64,
+    note: Option<String>,
+}
+
+/// Where each track goes, with no two on the same name. Tracks are prepared in
+/// parallel: two files whose tags give the same name ("Artist - Title.mp3")
+/// would otherwise both be moved there, one over the other. Names are compared
+/// without case, as FAT32, exFAT and APFS do. A track that already has the name
+/// keeps it; the others get " (2)", " (3)", ….
+pub fn plan_stick_paths(tracks: &[TrackItem], opts: &Options, in_place: bool) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let live: Vec<&TrackItem> = tracks.iter().filter(|t| !t.skip).collect();
+    let wanted: Vec<(&TrackItem, String)> = live.iter().map(|t| (*t, dest_stick_path(t, opts, in_place))).collect();
+    // Tracks staying where they are claim their names first.
+    let (stay, rest): (Vec<_>, Vec<_>) = wanted.into_iter().partition(|(t, sp)| sp.eq_ignore_ascii_case(&t.stick_path));
+    // Files left out of the export still hold their names on the stick.
+    if in_place {
+        for t in tracks.iter().filter(|t| t.skip) {
+            taken.insert(t.stick_path.to_lowercase());
+        }
+    }
+    for (t, sp) in stay.into_iter().chain(rest) {
+        let mut name = sp.clone();
+        let mut n = 2;
+        while taken.contains(&name.to_lowercase()) {
+            let p = Path::new(&sp);
+            let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            let parent = sp.rsplit_once('/').map(|(a, _)| a).unwrap_or("");
+            name = format!("{parent}/{stem} ({n}){ext}");
+            n += 1;
+        }
+        taken.insert(name.to_lowercase());
+        out.insert(t.id.clone(), name);
+    }
+    out
+}
+
+/// Do `a` and `b` differ only in letter case (in the file name)?
+fn case_only(a: &Path, b: &Path) -> bool {
+    a != b && a.parent() == b.parent() && a.file_name().map(|n| n.to_string_lossy().to_lowercase()) == b.file_name().map(|n| n.to_string_lossy().to_lowercase())
+}
+
+/// Is `dst` taken by a file other than `src`? On case-insensitive volumes
+/// (exFAT, FAT32, APFS and HFS+ as macOS formats them) "Blame The Mono.mp3"
+/// exists when asking for "Blame the Mono.mp3": that's the same file.
+fn taken_by_other(src: &Path, dst: &Path) -> bool {
+    if !dst.exists() {
+        return false;
+    }
+    if !case_only(src, dst) {
+        return true;
+    }
+    // Both names exist: a second file only if the folder lists dst's exact name.
+    let name = dst.file_name().map(|n| n.to_os_string());
+    std::fs::read_dir(dst.parent().unwrap_or(Path::new(".")))
+        .map(|rd| rd.flatten().any(|e| Some(e.file_name()) == name))
+        .unwrap_or(false)
+}
+
+/// Renames a file, also when only the letter case changes: through a
+/// temporary name, as case-insensitive volumes don't always take that in one step.
+fn rename(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if !case_only(src, dst) {
+        return std::fs::rename(src, dst);
+    }
+    let tmp = src.with_file_name(format!(".deckprep-rename-{}", uuid::Uuid::new_v4()));
+    std::fs::rename(src, &tmp)?;
+    std::fs::rename(&tmp, dst).inspect_err(|_| {
+        let _ = std::fs::rename(&tmp, src);
+    })
 }
 
 fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
@@ -271,14 +374,15 @@ fn prepare(
     opts: &Options,
     cache: &Path,
     old: Option<&pdb::Track>,
+    planned: &HashMap<String, String>,
 ) -> Result<Prepared, String> {
-    let sp = dest_stick_path(t, opts, in_place);
+    let sp = planned.get(&t.id).cloned().unwrap_or_else(|| dest_stick_path(t, opts, in_place));
     let dst = dst_root.join(sp.trim_start_matches('/'));
     let src = PathBuf::from(&t.path);
     let mut copied = false;
     let target = convert::plan(&t.info, &opts.convert);
     if let Some(target) = target {
-        if dst != src && dst.exists() && in_place {
+        if dst != src && in_place && taken_by_other(&src, &dst) {
             return Err(format!("Can't convert to {}: a file with that name exists", dst.display()));
         }
         convert::convert(&src, &dst, target, &opts.convert)?;
@@ -306,10 +410,13 @@ fn prepare(
         }
     } else if in_place && dst != src {
         // Only the extension changed: rename on the stick.
-        if dst.exists() {
+        // One rename at a time, so the check and the move can't interleave with another track's.
+        static RENAMES: Mutex<()> = Mutex::new(());
+        let _one = RENAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if taken_by_other(&src, &dst) {
             return Err(format!("Can't rename to {}: a file with that name exists", dst.display()));
         }
-        std::fs::rename(&src, &dst).map_err(|e| format!("Couldn't rename: {e}"))?;
+        rename(&src, &dst).map_err(|e| format!("Couldn't rename: {e}"))?;
         t.path = dst.to_string_lossy().to_string();
         t.stick_path = sp.clone();
         t.fix_extension = None;
@@ -327,10 +434,15 @@ fn prepare(
     let tags_changed = t.current != t.proposed;
     let cover = if opts.embed_artwork { t.proposed_art.as_ref() } else { None };
     let mut tags_written = target.is_some();
+    let mut note = None;
     if target.is_none() && opts.write_tags && (tags_changed || cover.is_some()) {
         let jpeg = cover.map(artwork::for_embedding).transpose()?;
-        crate::tags::write(&dst, &t.proposed, jpeg.as_deref(), opts.key_notation)?;
-        tags_written = true;
+        // A file whose tags can't be written still goes on the stick, with
+        // its new tags in the library: the players show those.
+        match crate::tags::write(&dst, &t.proposed, jpeg.as_deref(), opts.key_notation) {
+            Ok(()) => tags_written = true,
+            Err(e) => note = Some(format!("Tags not written into the file ({e}); the players still show the new ones")),
+        }
     }
     let size = std::fs::metadata(&dst).map(|m| m.len()).map_err(|e| e.to_string())?;
 
@@ -355,6 +467,7 @@ fn prepare(
             converted: false,
             duration: o.duration_sec as f64,
             bpm: t.proposed.bpm.unwrap_or(o.bpm_x100 as f64 / 100.0),
+            note,
         });
     }
 
@@ -408,6 +521,7 @@ fn prepare(
         converted: target.is_some(),
         duration,
         bpm,
+        note,
     })
 }
 
@@ -436,6 +550,8 @@ fn backup(dst_root: &Path, retire_one_library: bool) -> Result<Option<PathBuf>, 
 
 /// The name of the favourites playlist on the stick.
 pub const FAVORITES: &str = "Favourites";
+/// The playlist samples go in on the stick; read back as samples.
+pub const SAMPLES: &str = "Samples";
 
 /// Exports `tracks` from the library at `src_root`. Updates the items in
 /// place (analysis results). `progress` is called as work goes.
@@ -461,12 +577,13 @@ pub fn export(
     let total = tracks.iter().filter(|t| !t.skip).count();
     let done = std::sync::atomic::AtomicUsize::new(0);
     let errors = Mutex::new(vec![]);
+    let planned = plan_stick_paths(tracks, opts, in_place);
     let prepared: Vec<Prepared> = tracks
         .par_iter_mut()
         .filter(|t| !t.skip)
         .filter_map(|t| {
             let old = src_by_path.get(&t.stick_path);
-            let r = prepare(t, src_root, &dst_root, in_place, opts, cache, old);
+            let r = prepare(t, src_root, &dst_root, in_place, opts, cache, old, &planned);
             let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             progress(Progress { stage: "tracks".into(), done: n, total, current: t.file_name.clone() });
             match r {
@@ -631,7 +748,7 @@ pub fn export(
     let mut wanted: Vec<(String, Vec<u32>)> = vec![];
     if opts.folder_playlists {
         let mut by_folder: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-        for t in tracks.iter().filter(|t| !t.folder.is_empty()) {
+        for t in tracks.iter().filter(|t| !t.folder.is_empty() && !t.sample) {
             if let Some(id) = id_of.get(&t.id) {
                 by_folder.entry(t.folder.clone()).or_default().push(*id);
             }
@@ -648,8 +765,15 @@ pub fn export(
     if !favorites.is_empty() || had_favorites {
         wanted.push((FAVORITES.into(), favorites));
     }
+    // Samples, apart from the tracks. Kept when emptied, like Favourites.
+    let samples: Vec<u32> = tracks.iter().filter(|t| t.sample && !t.skip).filter_map(|t| id_of.get(&t.id).copied()).collect();
+    let had_samples = nodes.iter().any(|n| !n.is_folder && n.parent_id == 0 && n.name == SAMPLES);
+    if !samples.is_empty() || had_samples {
+        wanted.retain(|(n, _)| n != SAMPLES);
+        wanted.push((SAMPLES.into(), samples));
+    }
     for (name, ids) in wanted {
-        if ids.is_empty() && name != FAVORITES {
+        if ids.is_empty() && name != FAVORITES && name != SAMPLES {
             continue;
         }
         let existing = nodes.iter().find(|n| !n.is_folder && n.parent_id == 0 && n.name.eq_ignore_ascii_case(&name)).map(|n| n.id);
@@ -708,6 +832,11 @@ pub fn export(
         playlists: export.nodes.iter().filter(|n| !n.is_folder).count(),
         engine_tracks,
         errors,
+        notes: {
+            let mut n: Vec<(String, String)> = prepared.values().filter_map(|p| p.note.clone().map(|m| (p.item_id.clone(), m))).collect();
+            n.sort();
+            n
+        },
         backup: backup_dir.map(|d| d.to_string_lossy().to_string()),
         destination: dst_root.to_string_lossy().to_string(),
     })
@@ -715,8 +844,25 @@ pub fn export(
 
 #[cfg(test)]
 mod pattern_tests {
-    use super::render_pattern;
+    use super::*;
     use crate::model::Tags;
+
+    #[test]
+    fn case_only_rename() {
+        let dir = crate::testutil::dir("case-rename");
+        let a = dir.join("Stereo Saved Us - Blame The Mono.mp3");
+        let b = dir.join("Stereo Saved Us - Blame the Mono.mp3");
+        std::fs::write(&a, b"one").unwrap();
+        assert!(!taken_by_other(&a, &b), "the same file under another case isn't a clash");
+        rename(&a, &b).unwrap();
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(names, vec!["Stereo Saved Us - Blame the Mono.mp3".to_string()]);
+        assert_eq!(std::fs::read(&b).unwrap(), b"one");
+        // A real second file is still a clash.
+        let c = dir.join("Other.mp3");
+        std::fs::write(&c, b"two").unwrap();
+        assert!(taken_by_other(&c, &b));
+    }
 
     #[test]
     fn fills_and_drops_empty_fields() {
@@ -725,6 +871,15 @@ mod pattern_tests {
         assert_eq!(render_pattern("{bpm} {key} {artist} - {title} [{label}]", &t), "144 6A Genex - Figura");
         assert_eq!(render_pattern("{track} - {artist} - {title}", &t), "Genex - Figura");
         assert_eq!(render_pattern("{genre}/{artist}", &t), "/Genex");
+        // Other taggers' placeholders, and a field left open, are filled too.
+        assert_eq!(render_pattern("{title} - %{artist", &t), "Figura - Genex");
+        assert_eq!(render_pattern("%artist% - %title%", &t), "Genex - Figura");
+        assert_eq!(render_pattern("${artist} - ${title}", &t), "Genex - Figura");
+        assert_eq!(render_pattern("{artist} - {title} {", &t), "Genex - Figura");
+        assert_eq!(render_pattern("{artist} - {nope}", &t), "Genex");
+        assert_eq!(render_pattern("{artist} - {title} 100%", &t), "Genex - Figura 100%");
+        assert!(check_pattern("{artist} - %{title").is_ok());
+        assert_eq!(check_pattern("{artist} - {titel}"), Err("Unknown fields: titel".into()));
     }
 }
 
@@ -780,6 +935,53 @@ mod favorite_tests {
         assert!(pdb.tracks.iter().all(|t| t.rating == 0));
         let fav = pdb.nodes.iter().find(|n| n.name == FAVORITES).unwrap();
         assert!(pdb.entries.iter().find(|(id, _)| *id == fav.id).map_or(true, |(_, l)| l.is_empty()));
+        let _ = std::fs::remove_dir_all(&stick);
+    }
+
+    /// Two files whose tags give the same name: both stay, the second as "(2)".
+    #[test]
+    fn same_names_dont_overwrite() {
+        let stick = crate::testutil::dir("same-names");
+        let cache = stick.join("cache");
+        std::fs::create_dir_all(stick.join("Groovy")).unwrap();
+        write_wav(&stick.join("Groovy/one.wav"));
+        write_wav(&stick.join("Groovy/two.wav"));
+        let mut scan = scan::scan(&stick, &cache, &|_, _| {}).unwrap();
+        for t in scan.tracks.iter_mut() {
+            t.proposed.artist = "Fender Bender".into();
+            t.proposed.title = "Same".into();
+        }
+        let opts = Options { rename: true, file_pattern: DEFAULT_FILE_PATTERN.into(), ..Default::default() };
+        let r = export(&stick, &mut scan.tracks, &[], &opts, &cache, &|_| {}).unwrap();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        let mut names: Vec<String> = std::fs::read_dir(stick.join("Groovy")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Fender Bender - Same (2).wav".to_string(), "Fender Bender - Same.wav".to_string()]);
+        let _ = std::fs::remove_dir_all(&stick);
+    }
+
+    #[test]
+    fn samples_are_kept_apart() {
+        let stick = crate::testutil::dir("samples");
+        let cache = stick.join("cache");
+        std::fs::create_dir_all(stick.join("House")).unwrap();
+        write_wav(&stick.join("House/Artist - One.wav"));
+        write_wav(&stick.join("House/Air Horn.wav"));
+        let mut scan = scan::scan(&stick, &cache, &|_, _| {}).unwrap();
+        let horn = scan.tracks.iter_mut().find(|t| t.file_name.contains("Horn")).unwrap();
+        horn.sample = true;
+        assert!(horn.has_changes());
+        export(&stick, &mut scan.tracks, &[], &Options::default(), &cache, &|_| {}).unwrap();
+        let pdb = scan::read_existing(&stick).unwrap();
+        let list = |name: &str| {
+            let node = pdb.nodes.iter().find(|n| n.name == name).unwrap_or_else(|| panic!("a {name} playlist"));
+            pdb.entries.iter().find(|(id, _)| *id == node.id).map(|(_, l)| l.len()).unwrap_or(0)
+        };
+        assert_eq!(list(SAMPLES), 1);
+        assert_eq!(list("House"), 1, "the folder playlist holds the track only");
+        let again = scan::scan(&stick, &cache, &|_, _| {}).unwrap();
+        let horn = again.tracks.iter().find(|t| t.file_name.contains("Horn")).unwrap();
+        assert!(horn.sample && horn.current_sample, "read back from the stick");
         let _ = std::fs::remove_dir_all(&stick);
     }
 }

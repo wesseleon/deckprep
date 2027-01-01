@@ -42,6 +42,13 @@ fn main() -> Result<(), String> {
             if args.iter().any(|a| a == "--no-tags") {
                 opts.write_tags = false;
             }
+            // Also write the Engine DJ library.
+            opts.engine_library = args.iter().any(|a| a == "--engine");
+            // Rename files after their tags, e.g. --rename "{artist} - {title}".
+            if let Some(p) = arg("--rename") {
+                opts.rename = true;
+                opts.file_pattern = p;
+            }
             let mut s = scan::scan(&root, &cache, &|_, _| {})?;
             let r = export::export(&root, &mut s.tracks, &[], &opts, &cache, &|p| {
                 if p.stage == "tracks" {

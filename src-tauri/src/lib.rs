@@ -6,9 +6,10 @@ mod native;
 mod plan;
 mod settings;
 mod volumes;
+mod watch;
 
 use deckprep_core::model::{Playlist, Tags, TrackItem};
-use deckprep_core::{ai, analyze, artwork, export, metadata, scan};
+use deckprep_core::{ai, analyze, artwork, export, metadata, scan, session};
 use rayon::prelude::*;
 use serde::Serialize;
 use settings::Settings;
@@ -17,27 +18,44 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
-struct Library {
+pub(crate) struct Library {
     root: Option<PathBuf>,
     tracks: Vec<TrackItem>,
     playlists: Vec<Playlist>,
     /// Sets, gigs and smart crates for this library.
     planner: deckprep_core::planner::Planner,
+    /// Unapplied work saved in an earlier run, waiting for the user to pick it
+    /// up or let it go. Auto-save leaves the saved copy alone until then.
+    pending: Option<session::Session>,
 }
 
-struct AppState {
+pub(crate) struct AppState {
     library: Mutex<Library>,
     settings: Mutex<Settings>,
+    /// Apply is writing to the library's drive: the watcher ignores what it sees.
+    applying: AtomicBool,
+    watcher: Mutex<Option<watch::Watcher>>,
 }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct LibraryView {
+pub(crate) struct LibraryView {
     root: Option<String>,
     name: String,
     has_export: bool,
     tracks: Vec<TrackItem>,
     playlists: Vec<Playlist>,
+    /// Work from an earlier run that can be picked up.
+    restorable: Option<Restorable>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Restorable {
+    /// Unix seconds.
+    saved_at: i64,
+    tracks: usize,
+    playlists: usize,
 }
 
 #[derive(Serialize, Clone)]
@@ -64,7 +82,52 @@ fn view(lib: &Library) -> LibraryView {
         has_export: root.map(|r| r.join("PIONEER/rekordbox/export.pdb").exists()).unwrap_or(false),
         tracks: lib.tracks.clone(),
         playlists: lib.playlists.clone(),
+        restorable: lib.pending.as_ref().map(|s| Restorable { saved_at: s.saved_at, tracks: s.tracks.len(), playlists: s.playlists.len() }),
     }
+}
+
+/// Saves the open library's unapplied work, when it changed since last time.
+fn autosave(state: &AppState, last: &mut String) {
+    // Apply rescans the library when it's done; a copy saved halfway would bring back edits it just wrote.
+    if state.applying.load(Ordering::SeqCst) {
+        return;
+    }
+    let (path, s) = {
+        let lib = state.library.lock().unwrap();
+        let Some(root) = lib.root.as_ref() else { return };
+        if lib.pending.is_some() {
+            return;
+        }
+        (session::file(&settings::cache_dir(), root), session::capture(root, &lib.tracks, &lib.playlists))
+    };
+    // Compare without the time stamp.
+    let key = serde_json::to_string(&(&s.root, &s.tracks, &s.playlists)).unwrap_or_default();
+    if key != *last && session::save(&path, &s).is_ok() {
+        *last = key;
+    }
+}
+
+/// Picks up the work saved in an earlier run.
+#[tauri::command]
+fn restore_session(state: State<AppState>) -> LibraryView {
+    let mut lib = state.library.lock().unwrap();
+    if let Some(s) = lib.pending.take() {
+        let Library { tracks, playlists, .. } = &mut *lib;
+        session::restore(&s, tracks, playlists);
+    }
+    view(&lib)
+}
+
+/// Lets the work saved in an earlier run go.
+#[tauri::command]
+fn discard_session(state: State<AppState>) -> LibraryView {
+    let mut lib = state.library.lock().unwrap();
+    if lib.pending.take().is_some() {
+        if let Some(root) = &lib.root {
+            session::remove(&session::file(&settings::cache_dir(), root));
+        }
+    }
+    view(&lib)
 }
 
 /// Sends changed tracks to the UI.
@@ -514,6 +577,22 @@ fn on_native(app: &AppHandle, kind: &str, v: serde_json::Value) {
                     }
                 });
             }
+            "soundcloudLookup" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    let (kind, title, text) = match soundcloud_profile_lookup(app.clone()).await {
+                        Ok(r) => {
+                            let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+                            let line = format!("{}, {}: {} matched.", plural(r.sets, "set"), plural(r.songs, "song"), plural(r.matched, "file"));
+                            let more = if r.note.is_empty() { " Covers and details are ready to review.".to_string() } else { format!(" {}", r.note) };
+                            (MessageDialogKind::Info, format!("Looked up {}", r.name), line + &more)
+                        }
+                        Err(e) => (MessageDialogKind::Error, "Couldn’t look up SoundCloud".to_string(), e),
+                    };
+                    app.dialog().message(text).title(title).kind(kind).show(|_| {});
+                });
+            }
             "testAi" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -607,6 +686,11 @@ fn list_volumes() -> Vec<volumes::Volume> {
 
 // ---------- Library ----------
 
+/// Scans the open library again (the watcher's way in).
+pub(crate) async fn reopen(app: AppHandle, path: String) -> Result<LibraryView, String> {
+    open_library(app, path).await
+}
+
 #[tauri::command]
 async fn open_library(app: AppHandle, path: String) -> Result<LibraryView, String> {
     let root = PathBuf::from(&path);
@@ -629,6 +713,12 @@ async fn open_library(app: AppHandle, path: String) -> Result<LibraryView, Strin
         let _ = settings::save(&s);
     }
     let mut lib = state.library.lock().unwrap();
+    // Another library was open: keep its unapplied work as it is right now.
+    if let Some(old) = lib.root.as_ref().filter(|r| **r != scan.root) {
+        if lib.pending.is_none() {
+            let _ = session::save(&session::file(&settings::cache_dir(), old), &session::capture(old, &lib.tracks, &lib.playlists));
+        }
+    }
     // The stick's own playlists, for the sidebar.
     let mut playlists: Vec<Playlist> = vec![];
     if let Some(e) = &scan.existing {
@@ -654,13 +744,30 @@ async fn open_library(app: AppHandle, path: String) -> Result<LibraryView, Strin
     let mut tracks = scan.tracks;
     export::mark_conversions(&mut tracks, &state.settings.lock().unwrap().output);
     let planner = deckprep_core::planner::load_for(&settings::cache_dir(), &scan.root);
-    *lib = Library { root: Some(scan.root), tracks, playlists, planner };
-    Ok(view(&lib))
+    // Unapplied work saved for this library. Reopened in this run (after Apply,
+    // or when the drive changed): it goes straight back on. From an earlier
+    // run: the user picks it up or lets it go.
+    let saved = session::load(&session::file(&settings::cache_dir(), &scan.root));
+    let mut pending = None;
+    match saved {
+        Some(s) if same && lib.pending.is_none() => {
+            session::restore(&s, &mut tracks, &mut playlists);
+        }
+        Some(s) => pending = Some(s),
+        None => {}
+    }
+    let root = scan.root.clone();
+    *lib = Library { root: Some(scan.root), tracks, playlists, planner, pending };
+    let v = view(&lib);
+    drop(lib);
+    *state.watcher.lock().unwrap() = watch::start(&app, &root);
+    Ok(v)
 }
 
+/// Async, so a big library is copied and serialized off the main thread.
 #[tauri::command]
-fn get_library(state: State<AppState>) -> LibraryView {
-    view(&state.library.lock().unwrap())
+async fn get_library(app: AppHandle) -> Result<LibraryView, String> {
+    Ok(view(&app.state::<AppState>().library.lock().unwrap()))
 }
 
 #[tauri::command]
@@ -682,6 +789,8 @@ fn update_tracks(state: State<AppState>, ids: Vec<String>, field: String, value:
             t.skip = value.as_bool().unwrap_or(false);
         } else if field == "favorite" {
             t.favorite = value.as_bool().unwrap_or(false);
+        } else if field == "sample" {
+            t.sample = value.as_bool().unwrap_or(false);
         } else {
             let mut v = serde_json::to_value(&t.proposed).unwrap();
             v[field.as_str()] = value.clone();
@@ -695,7 +804,96 @@ fn update_tracks(state: State<AppState>, ids: Vec<String>, field: String, value:
 /// Suggests hot cues A–H (intro, drops, breakdowns, outro) from the beat grid and
 /// waveform; memory cues stay. Uses the stick's analysis, else Deckprep's own.
 #[tauri::command]
-fn suggest_cues(state: State<AppState>, id: String) -> Result<TrackItem, String> {
+async fn suggest_cues(app: AppHandle, id: String) -> Result<TrackItem, String> {
+    tauri::async_runtime::spawn_blocking(move || suggest_cues_now(&app.state::<AppState>(), &id)).await.map_err(|e| e.to_string())?
+}
+
+fn suggest_cues_now(state: &AppState, id: &str) -> Result<TrackItem, String> {
+    let suggested = cues_for(state, id)?;
+    with_track(state, id, |t| {
+        t.cues.retain(|c| c.slot == 0);
+        t.cues.extend(suggested);
+        t.cues.sort_by_key(|c| (c.slot == 0, c.slot, c.ms));
+        t.clone()
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CueBatch {
+    tracks: Vec<TrackItem>,
+    /// Tracks left as they were, with the reason.
+    skipped: Vec<(String, String)>,
+}
+
+/// Hot cues for many tracks at once. `replace`: also for tracks that have hot
+/// cues already (else those keep theirs). Memory cues always stay.
+#[tauri::command]
+async fn suggest_cues_many(app: AppHandle, ids: Vec<String>, replace: bool) -> Result<CueBatch, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let total = ids.len();
+        let mut batch = CueBatch { tracks: vec![], skipped: vec![] };
+        for (i, id) in ids.iter().enumerate() {
+            progress(&app, "cues", i, total, id);
+            let has_hot = with_track(&state, id, |t| t.cues.iter().any(|c| c.slot > 0)).unwrap_or(false);
+            if has_hot && !replace {
+                batch.skipped.push((id.clone(), "Has hot cues already".into()));
+                continue;
+            }
+            match cues_for(&state, id) {
+                Ok(suggested) => {
+                    if let Ok(t) = with_track(&state, id, |t| {
+                        t.cues.retain(|c| c.slot == 0);
+                        t.cues.extend(suggested);
+                        t.cues.sort_by_key(|c| (c.slot == 0, c.slot, c.ms));
+                        t.clone()
+                    }) {
+                        batch.tracks.push(t);
+                    }
+                }
+                Err(e) => batch.skipped.push((id.clone(), e)),
+            }
+        }
+        progress(&app, "cues", total, total, "");
+        emit_tracks(&app, batch.tracks.clone());
+        Ok(batch)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Moves tracks' files to the Trash (the Recycle Bin on Windows) and takes them
+/// out of the library. The UI asks first.
+#[tauri::command]
+async fn trash_tracks(app: AppHandle, ids: Vec<String>) -> Result<LibraryView, String> {
+    // Off the main thread: moving many files can take a while.
+    tauri::async_runtime::spawn_blocking(move || trash_now(&app.state::<AppState>(), &ids)).await.map_err(|e| e.to_string())?
+}
+
+fn trash_now(state: &AppState, ids: &[String]) -> Result<LibraryView, String> {
+    let paths: Vec<(String, PathBuf)> = {
+        let lib = state.library.lock().unwrap();
+        lib.tracks.iter().filter(|t| ids.contains(&t.id)).map(|t| (t.id.clone(), PathBuf::from(&t.path))).collect()
+    };
+    let mut gone = vec![];
+    let mut errors = vec![];
+    for (id, p) in paths {
+        match trash::delete(&p) {
+            Ok(()) => gone.push(id),
+            Err(e) => errors.push(format!("{}: {e}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
+        }
+    }
+    let mut lib = state.library.lock().unwrap();
+    lib.tracks.retain(|t| !gone.contains(&t.id));
+    for pl in lib.playlists.iter_mut() {
+        pl.track_ids.retain(|i| !gone.contains(i));
+    }
+    if errors.is_empty() { Ok(view(&lib)) } else { Err(format!("Couldn't move to the Trash: {}", errors.join("; "))) }
+}
+
+/// Suggested hot cues for one track, from the stick's analysis or Deckprep's own.
+fn cues_for(state: &AppState, id: &str) -> Result<Vec<deckprep_core::model::CuePoint>, String> {
     let (t, root) = {
         let lib = state.library.lock().unwrap();
         let t = lib.tracks.iter().find(|t| t.id == id).cloned().ok_or("That track isn't in the library any more")?;
@@ -726,18 +924,18 @@ fn suggest_cues(state: State<AppState>, id: String) -> Result<TrackItem, String>
     if suggested.is_empty() {
         return Err("This track is too short to find its sections.".into());
     }
-    with_track(&state, &id, |t| {
-        t.cues.retain(|c| c.slot == 0);
-        t.cues.extend(suggested);
-        t.cues.sort_by_key(|c| (c.slot == 0, c.slot, c.ms));
-        t.clone()
-    })
+    Ok(suggested)
 }
 
 /// The 3-band waveform for drawing: 400 columns of low, mid, high (0–255), base64.
 /// From the stick's own analysis (the CDJ-3000's), else Deckprep's. Empty when neither has one.
 #[tauri::command]
-fn get_waveform(state: State<AppState>, id: String) -> String {
+async fn get_waveform(app: AppHandle, id: String) -> Result<String, String> {
+    // Off the main thread, which draws the window: this reads files, maybe from a USB stick.
+    tauri::async_runtime::spawn_blocking(move || get_waveform_now(&app.state::<AppState>(), id)).await.map_err(|e| e.to_string())
+}
+
+fn get_waveform_now(state: &AppState, id: String) -> String {
     use base64::Engine;
     let (t, root) = {
         let lib = state.library.lock().unwrap();
@@ -959,27 +1157,7 @@ async fn import_playlist(app: AppHandle, url: String) -> Result<Playlist, String
     }
     ensure_online(&app)?;
     let state = app.state::<AppState>();
-    let mut creds = settings::credentials(&state.settings.lock().unwrap());
-    // Signed in to Spotify: a fresh token for this import (Spotify may hand out a new refresh token too).
-    if url.contains("spotify.com") {
-        if let Some(refresh) = Some(settings::secret_if_saved("spotifyRefreshToken")).filter(|r| !r.is_empty()) {
-            let (access, next) = deckprep_core::connect::spotify_access(&refresh).await?;
-            if let Some(next) = next {
-                settings::set_secret("spotifyRefreshToken", &next)?;
-            }
-            creds.spotify_access_token = access;
-        }
-    }
-    // Signed in to SoundCloud: the same, through Deckprep's helper.
-    if url.contains("soundcloud.com") {
-        if let Some(refresh) = Some(settings::secret_if_saved("soundcloudRefreshToken")).filter(|r| !r.is_empty()) {
-            let (access, next) = deckprep_core::connect::soundcloud_access(&refresh).await?;
-            if let Some(next) = next {
-                settings::set_secret("soundcloudRefreshToken", &next)?;
-            }
-            creds.soundcloud_access_token = access;
-        }
-    }
+    let creds = credentials_for(&app, &url).await?;
     let client = metadata::client();
     progress(&app, "playlist", 0, 1, "");
     let (name, remote) = metadata::import_playlist(&client, &url, &creds).await?;
@@ -1003,6 +1181,138 @@ async fn import_playlist(app: AppHandle, url: String) -> Result<Playlist, String
     Ok(playlist)
 }
 
+/// The keys for a link, with fresh access tokens where the user signed in.
+async fn credentials_for(app: &AppHandle, url: &str) -> Result<metadata::Credentials, String> {
+    let state = app.state::<AppState>();
+    let mut creds = settings::credentials(&state.settings.lock().unwrap());
+    // Signed in to Spotify: a fresh token for this import (Spotify may hand out a new refresh token too).
+    if url.contains("spotify.com") {
+        if let Some(refresh) = Some(settings::secret_if_saved("spotifyRefreshToken")).filter(|r| !r.is_empty()) {
+            let (access, next) = deckprep_core::connect::spotify_access(&refresh).await?;
+            if let Some(next) = next {
+                settings::set_secret("spotifyRefreshToken", &next)?;
+            }
+            creds.spotify_access_token = access;
+        }
+    }
+    // Signed in to SoundCloud: the same, through Deckprep's helper.
+    if url.contains("soundcloud.com") {
+        if let Some(refresh) = Some(settings::secret_if_saved("soundcloudRefreshToken")).filter(|r| !r.is_empty()) {
+            let (access, next) = deckprep_core::connect::soundcloud_access(&refresh).await?;
+            if let Some(next) = next {
+                settings::set_secret("soundcloudRefreshToken", &next)?;
+            }
+            creds.soundcloud_access_token = access;
+        }
+    }
+    Ok(creds)
+}
+
+/// A SoundCloud track link for one file: its cover and details, applied like a chosen match.
+#[tauri::command]
+async fn lookup_soundcloud_track(app: AppHandle, id: String, url: String) -> Result<TrackItem, String> {
+    let url = url.trim().to_string();
+    if deckprep_core::soundcloud::canonical(&url).is_none() {
+        return Err("Paste a SoundCloud track link".into());
+    }
+    ensure_online(&app)?;
+    let creds = credentials_for(&app, &url).await?;
+    let (_, found) = metadata::import_playlist(&metadata::client(), &url, &creds).await?;
+    let [r] = <[_; 1]>::try_from(found).map_err(|_| "That’s a set. Paste a link to one track.".to_string())?;
+    let state = app.state::<AppState>();
+    with_track(&state, &id, |t| {
+        let cand = deckprep_core::model::Candidate { source: "soundcloud".into(), tags: r.tags.clone(), duration: r.duration, artwork_url: r.artwork_url.clone(), score: 1.0, url: r.url.clone() };
+        t.candidates.retain(|c| !(c.source == cand.source && c.url == cand.url));
+        t.candidates.insert(0, cand);
+    })?;
+    apply_candidate(app.clone(), id, 0, true).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundcloudSummary {
+    name: String,
+    /// Sets read, and how many of them the AI found.
+    sets: usize,
+    ai_sets: usize,
+    /// Songs found on SoundCloud, and files that matched one.
+    songs: usize,
+    matched: usize,
+    playlists: Vec<Playlist>,
+    /// Why the AI couldn't help, if it couldn't.
+    note: String,
+}
+
+/// Reads the profile saved in Settings → SoundCloud: its sets become playlists, and every
+/// file that matches a song there takes its cover and details.
+#[tauri::command]
+async fn soundcloud_profile_lookup(app: AppHandle) -> Result<SoundcloudSummary, String> {
+    use deckprep_core::soundcloud;
+    let link = app.state::<AppState>().settings.lock().unwrap().soundcloud_profile.trim().to_string();
+    if link.is_empty() {
+        return Err("Add your SoundCloud profile link in Settings → SoundCloud first.".into());
+    }
+    ensure_online(&app)?;
+    let client = metadata::client();
+    progress(&app, "soundcloud", 0, 1, "");
+    let mut profile = soundcloud::profile(&client, &link).await?;
+    let known = profile.sets.len();
+    // The pages list only some sets: the connected AI looks for the rest.
+    let mut note = String::new();
+    match ai_provider_now(&app).await {
+        Ok(p) => match deckprep_core::ai::soundcloud_sets(&p, &profile.url, &profile.sets).await {
+            Ok(found) => {
+                let prefix = format!("{}/sets/", profile.url.trim_end_matches('/'));
+                for s in found.iter().filter(|s| s.starts_with(&prefix)) {
+                    soundcloud::add_set(&mut profile.sets, s);
+                }
+                if p.kind != "claude" && !p.kind.is_empty() && profile.set_count as usize > known {
+                    note = "Only Claude can look up sets the pages don’t list. Paste other set links in Import.".into();
+                }
+            }
+            Err(e) => note = e,
+        },
+        Err(e) => note = e,
+    }
+    let ai_sets = profile.sets.len() - known;
+    let creds = credentials_for(&app, &profile.url).await?;
+    let state = app.state::<AppState>();
+    let mut playlists = vec![];
+    let mut songs = profile.tracks.len();
+    let total = profile.sets.len().min(50) + 1;
+    for (n, set) in profile.sets.iter().take(50).enumerate() {
+        progress(&app, "soundcloud", n + 1, total, set);
+        let Ok((name, remote)) = metadata::import_playlist(&client, set, &creds).await else { continue };
+        songs += remote.len();
+        let mut lib = state.library.lock().unwrap();
+        let pl = metadata::match_playlist(&name, "soundcloud", set, remote, &mut lib.tracks);
+        lib.playlists.retain(|p| p.id != pl.id);
+        lib.playlists.push(pl.clone());
+        playlists.push(pl);
+    }
+    // The latest tracks: their pages have the covers the profile list leaves out.
+    let mut recent = std::mem::take(&mut profile.tracks);
+    for t in recent.iter_mut() {
+        if let Some(u) = t.url.clone() {
+            t.artwork_url = soundcloud::artwork_of(&client, &u).await;
+        }
+    }
+    let recent_ids = {
+        let mut lib = state.library.lock().unwrap();
+        metadata::match_playlist(&profile.name, "soundcloud", &profile.url, recent, &mut lib.tracks).track_ids
+    };
+    let mut ids: Vec<String> = playlists.iter().flat_map(|p| p.track_ids.iter().cloned()).chain(recent_ids).collect();
+    ids.sort();
+    ids.dedup();
+    for (n, id) in ids.iter().enumerate() {
+        if let Ok(t) = apply_candidate(app.clone(), id.clone(), 0, true).await {
+            emit_tracks(&app, vec![t]);
+        }
+        progress(&app, "soundcloud", n + 1, ids.len().max(1), "");
+    }
+    Ok(SoundcloudSummary { name: profile.name, sets: playlists.len(), ai_sets, songs, matched: ids.len(), playlists, note })
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FoundLibrary {
@@ -1012,7 +1322,12 @@ struct FoundLibrary {
 
 /// DJ libraries in their usual places, and a Serato library on the open stick.
 #[tauri::command]
-fn find_libraries(state: State<AppState>) -> Vec<FoundLibrary> {
+async fn find_libraries(app: AppHandle) -> Result<Vec<FoundLibrary>, String> {
+    // Off the main thread, which draws the window: this reads files, maybe from a USB stick.
+    tauri::async_runtime::spawn_blocking(move || find_libraries_now(&app.state::<AppState>())).await.map_err(|e| e.to_string())
+}
+
+fn find_libraries_now(state: &AppState) -> Vec<FoundLibrary> {
     let mut found = deckprep_core::import::find();
     if let Some(root) = state.library.lock().unwrap().root.clone() {
         if root.join("_Serato_").join("database V2").is_file() {
@@ -1108,6 +1423,7 @@ async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
     let cache = settings::cache_dir();
     let app2 = app.clone();
     let root2 = root.clone();
+    state.applying.store(true, Ordering::SeqCst);
     let report = tauri::async_runtime::spawn_blocking(move || {
         let report = export::export(&root2, &mut tracks, &playlists, &opts, &cache, &|p| progress(&app2, &format!("export-{}", p.stage), p.done, p.total, &p.current))?;
         // Writing tags changes a file's modification time, the analysis cache's key: cache it again.
@@ -1119,13 +1435,18 @@ async fn apply_changes(app: AppHandle) -> Result<export::Report, String> {
         Ok::<_, String>(report)
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+    .inspect_err(|_| state.applying.store(false, Ordering::SeqCst))?;
+    // Applied: what's left unapplied is saved again from the new state.
+    session::remove(&session::file(&settings::cache_dir(), &root));
     // Sets, gigs and crates travel with the stick.
     if planner != Default::default() {
         let _ = deckprep_core::planner::save(&deckprep_core::planner::stick_file(&root), &planner);
     }
     // Read the result back, so every status reflects what's on the stick now.
     let _ = open_library(app.clone(), root.to_string_lossy().to_string()).await;
+    state.applying.store(false, Ordering::SeqCst);
     Ok(report)
 }
 
@@ -1137,8 +1458,17 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(AppState { library: Mutex::new(Library::default()), settings: Mutex::new(settings::load()) })
+        .manage(AppState { library: Mutex::new(Library::default()), settings: Mutex::new(settings::load()), applying: AtomicBool::new(false), watcher: Mutex::new(None) })
         .setup(|app| {
+            // Auto-save of unapplied work, every few seconds when it changed.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut last = String::new();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    autosave(&handle.state::<AppState>(), &mut last);
+                }
+            });
             let window = app.get_webview_window("main").expect("main window");
             // Find out once whether Liquid Glass exists here, then use the user's choice.
             #[cfg(target_os = "macos")]
@@ -1187,6 +1517,10 @@ pub fn run() {
             revert_track,
             set_cues,
             suggest_cues,
+            suggest_cues_many,
+            trash_tracks,
+            restore_session,
+            discard_session,
             connect_ai,
             connect_spotify,
             connect_soundcloud,
@@ -1197,6 +1531,8 @@ pub fn run() {
             set_artwork,
             clear_artwork,
             import_playlist,
+            lookup_soundcloud_track,
+            soundcloud_profile_lookup,
             find_libraries,
             get_waveform,
             import_library,
@@ -1204,6 +1540,12 @@ pub fn run() {
             ai_names,
             apply_changes,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Deckprep");
+        .build(tauri::generate_context!())
+        .expect("error while running Deckprep")
+        .run(|app, event| {
+            // Quitting: save the last seconds of unapplied work too.
+            if let tauri::RunEvent::Exit = event {
+                autosave(&app.state::<AppState>(), &mut String::new());
+            }
+        });
 }

@@ -37,6 +37,7 @@ Runs on macOS, Windows and Linux, in light and dark, with the look of each syste
   ![A gig: venue, date and slot, and whether its sets fill it](docs/screenshots/gig.png)
 - **Smart crates.** Saved rules (genre, tempo, energy, key and the keys that mix with it, year, date added, favourites) that update as the library changes, like a smart folder. They go onto the stick as playlists with Apply. Sets, gigs and smart crates are saved in `PIONEER/DECKPREP/planner.json` on the stick, so they travel with it.
 - **Details and covers.** Matches come from Deezer and Apple Music (no account needed). Spotify and SoundCloud playlists, or a pasted tracklist, can be imported to match your files to the right releases.
+- **SoundCloud without an app.** SoundCloud now lets only Artist Pro subscribers register an API app, so Deckprep reads public SoundCloud pages instead: paste a set link in Import, a track link in the inspector for its cover and details, or your profile in Settings → SoundCloud and choose *Look Up SoundCloud* to turn your sets into playlists and give matching files their covers. SoundCloud's pages list only some of a profile's sets; with Claude set up, it searches soundcloud.com for the rest. Signing in, or your own app if you have Artist Pro, adds private sets.
 - **One file format.** Optionally converts everything to FLAC, AIFF, WAV or MP3 at a bit depth and sample rate you choose. MP3 and AAC files are left alone unless you ask, since converting them only makes them bigger.
 - **Review first.** Every change shows the old value next to it; nothing is written until you press Apply. The stick's previous library is backed up in `PIONEER/DECKPREP/`.
 - **Save location.** Write to the open stick, or copy everything to another folder or stick.
@@ -55,6 +56,7 @@ Almost everything works without AI, without an account and offline (apart from l
 | Clean Up Names (fixed rules, no AI) | |
 | Details and covers from Deezer and Apple Music | |
 | Importing Spotify and SoundCloud playlists or a pasted tracklist | |
+| SoundCloud covers and details from track, set and profile pages | *Look Up SoundCloud*, with Claude only: finding the sets a profile's pages don't list (web search on soundcloud.com) |
 | Importing rekordbox, Traktor and Serato libraries | |
 | Mix points, the DJ Tutor and its preview | |
 | Sets, gigs, smart crates, and crates for rekordbox, Traktor and Serato | |

@@ -66,6 +66,14 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
         existing.as_ref().map(|e| e.tracks.iter().map(|t| (t.file_path.clone(), t)).collect()).unwrap_or_default();
     let keys: HashMap<u32, &str> = existing.as_ref().map(|e| e.keys.iter().map(|(i, n)| (*i, n.as_str())).collect()).unwrap_or_default();
     let genres: HashMap<u32, &str> = existing.as_ref().map(|e| e.genres.iter().map(|(i, n)| (*i, n.as_str())).collect()).unwrap_or_default();
+    // Tracks in the stick's "Samples" playlist are samples.
+    let samples: std::collections::HashSet<u32> = existing
+        .as_ref()
+        .and_then(|e| {
+            let node = e.nodes.iter().find(|n| !n.is_folder && n.parent_id == 0 && n.name == crate::export::SAMPLES)?;
+            e.entries.iter().find(|(id, _)| *id == node.id).map(|(_, ts)| ts.iter().copied().collect())
+        })
+        .unwrap_or_default();
 
     let total = files.len();
     let done = std::sync::atomic::AtomicUsize::new(0);
@@ -98,6 +106,8 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
                 current_cues: vec![],
                 favorite: false,
                 current_favorite: false,
+                sample: false,
+                current_sample: false,
                 cues: vec![],
                 analyze_path: String::new(),
             };
@@ -135,6 +145,8 @@ pub fn scan(root: &Path, cache: &Path, progress: &(dyn Fn(usize, usize) + Sync))
                 item.pdb_id = Some(t.id);
                 item.current_favorite = t.rating >= 5;
                 item.favorite = item.current_favorite;
+                item.current_sample = samples.contains(&t.id);
+                item.sample = item.current_sample;
                 let analysis_ok = !t.analyze_path.is_empty() && root.join(t.analyze_path.trim_start_matches('/')).is_file();
                 let same_size = t.file_size as u64 == item.info.size.min(u32::MAX as u64);
                 item.status = if analysis_ok && same_size { Status::Ready } else { Status::Outdated };

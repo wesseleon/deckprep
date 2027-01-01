@@ -156,10 +156,10 @@ export function ImportDialog({ onImport, onImportLibrary, onClose, native }: Pro
           }}
         >
           <p className="settings__note">
-            Paste a Spotify or Deezer playlist link, or a SoundCloud track link. Tracks are matched to your files, which then get the playlist’s titles, artists and covers to review.
+            Paste a Spotify, Deezer or SoundCloud playlist link, or a SoundCloud track link. Tracks are matched to your files, which then get the playlist’s titles, artists and covers to review. Public SoundCloud sets need no account or app.
           </p>
           <p className="settings__note">
-            For a SoundCloud playlist, or a tracklist from anywhere, select the track list on the page, copy it and paste it here. Deckprep finds the files and makes the playlist; their tags stay as they are.
+            For a tracklist from anywhere, select the track list on the page, copy it and paste it here. Deckprep finds the files and makes the playlist; their tags stay as they are.
           </p>
           <textarea
             className="text-field text-field--area"

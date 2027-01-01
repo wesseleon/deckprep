@@ -155,6 +155,13 @@ pub struct TrackItem {
     /// The stick's analysis file for this track ("/PIONEER/USBANLZ/…/ANLZ0000.DAT"), when it has one.
     #[serde(default)]
     pub analyze_path: String,
+    /// A sample (a sound, loop or tool) rather than a track: kept out of sets,
+    /// crates and folder playlists, and put in a "Samples" playlist on the stick.
+    #[serde(default)]
+    pub sample: bool,
+    /// Whether the stick has it in its "Samples" playlist now.
+    #[serde(default)]
+    pub current_sample: bool,
 }
 
 /// A cue point: hot cue A–H (slot 1–8) or a memory cue (slot 0).
@@ -181,7 +188,7 @@ impl CuePoint {
 impl TrackItem {
     /// Whether applying would change anything for this track.
     pub fn has_changes(&self) -> bool {
-        self.status != Status::Ready || self.current != self.proposed || self.cues != self.current_cues || self.proposed_art.is_some() || self.fix_extension.is_some() || self.convert_to.is_some() || self.favorite != self.current_favorite
+        self.status != Status::Ready || self.current != self.proposed || self.cues != self.current_cues || self.proposed_art.is_some() || self.fix_extension.is_some() || self.convert_to.is_some() || self.favorite != self.current_favorite || self.sample != self.current_sample
     }
 }
 
